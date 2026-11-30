@@ -1543,9 +1543,8 @@
     inset: 0;
     pointer-events: none;
   }
-  .image-region { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); background: var(--accent-range); pointer-events: auto; cursor: pointer; z-index: 2; }
-  .image-region:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-  .image-region.preview { pointer-events: none; border-style: dashed; }
+  .image-region { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); background: var(--accent-range); pointer-events: none; z-index: 2; }
+  .image-region.preview { border-style: dashed; }
   .image-selection-hint { position: absolute; bottom: 8px; left: 8px; z-index: 5; padding: 5px 8px; border-radius: 5px; background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); font: 12px/1.4 system-ui, sans-serif; line-height: 1.4; pointer-events: none; }
   .image-selection-hint[hidden] { display: none; }
   .image-pin-marker {
@@ -3651,7 +3650,10 @@
     document.querySelectorAll('button, textarea, input, select').forEach(control => {
       control.disabled = true;
     });
-    // Preferences remain available after Done; document mutations do not.
+    // Saved UI preferences (theme, section folding) remain available after
+    // Done; document mutations do not. "Review changes before applying" is
+    // session state on the server, not a saved preference, so it stays
+    // disabled once the session has ended.
     document.querySelectorAll('#settings-toggle, #settings-close, #settings-theme-list button, #fold-sections-toggle').forEach(control => {
       control.disabled = false;
     });
@@ -6203,22 +6205,16 @@
         marker.style.top = `clamp(13px, ${anchor.yPct / 100}%, calc(100% - 13px))`;
         if (region) {
           marker.classList.add('region-marker');
+          // The box is only an outline. Clicks and drags pass through to the
+          // image so new pins and regions can start inside it; the numbered
+          // marker is the control that opens the thread.
           const box = document.createElement('div');
           box.className = 'image-region';
-          box.setAttribute('role', 'button');
-          box.tabIndex = 0;
-          box.setAttribute('aria-label', `Open region ${thread.anchorStart}`);
+          box.setAttribute('aria-hidden', 'true');
           box.style.left = `${anchor.xPct / 100}%`;
           box.style.top = `${anchor.yPct / 100}%`;
           box.style.width = `${(anchor.xEndPct - anchor.xPct) / 100}%`;
           box.style.height = `${(anchor.yEndPct - anchor.yPct) / 100}%`;
-          const open = event => {
-            event.preventDefault(); event.stopPropagation();
-            const threadEl = document.querySelector(`.thread[data-thread-id="${thread.id}"]`);
-            if (threadEl) openThread(threadEl);
-          };
-          box.addEventListener('click', open);
-          box.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') open(event); });
           layer.appendChild(box);
         }
         marker.textContent = String(thread.anchorStart);
@@ -6781,16 +6777,27 @@
       const anchor = imageRectangle(drag.start, end);
       const moved = drag.moved;
       clearSelection();
-      if (moved && anchor.xEndPct > anchor.xPct && anchor.yEndPct > anchor.yPct) {
-        suppressImageClick = true;
-        setTimeout(() => { suppressImageClick = false; }, 0);
+      if (!moved) return;
+      // Any real drag suppresses the trailing click, so a straight horizontal
+      // or vertical drag never drops a pin at the release point.
+      suppressImageClick = true;
+      setTimeout(() => { suppressImageClick = false; }, 0);
+      if (anchor.xEndPct > anchor.xPct && anchor.yEndPct > anchor.yPct) {
         openImagePinEditor(anchor);
+      } else {
+        const message = 'Drag both across and down to select a region.';
+        announce(message);
+        setTimeout(() => { if (hint.textContent === message) announce(''); }, 2500);
       }
     });
     image.addEventListener('pointercancel', clearSelection);
+    // Keyboard region mode belongs to the focused image. Leaving it ends the
+    // mode so a later Escape reaches whatever now has focus.
+    image.addEventListener('blur', () => { if (keyboard) clearSelection(); });
     image.addEventListener('lostpointercapture', () => { if (drag) clearSelection(); });
     image.addEventListener('keydown', event => {
       if (reviewComplete || !isImageFile()) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === 'r' || event.key === 'R') {
         event.preventDefault();
         clearSelection();
@@ -6885,7 +6892,10 @@
       const pinNumber = state.userThreads
         .filter(thread => threadFileId(thread) === activeFileId && thread.imageAnchor)
         .length + 1;
-      const breadcrumb = `${imageAnchor.xEndPct !== undefined ? 'region' : 'pin'} ${pinNumber} at ${formatImagePercent(imageAnchor.xPct)}%,${formatImagePercent(imageAnchor.yPct)}%`;
+      // Matches the server's breadcrumb so it does not change after sync.
+      const breadcrumb = imageAnchor.xEndPct !== undefined
+        ? `region ${pinNumber} from ${formatImagePercent(imageAnchor.xPct)}%,${formatImagePercent(imageAnchor.yPct)}% to ${formatImagePercent(imageAnchor.xEndPct)}%,${formatImagePercent(imageAnchor.yEndPct)}%`
+        : `pin ${pinNumber} at ${formatImagePercent(imageAnchor.xPct)}%,${formatImagePercent(imageAnchor.yPct)}%`;
       const optimisticThread = {
         id,
         fileId: activeFileId,

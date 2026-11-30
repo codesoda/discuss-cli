@@ -427,15 +427,21 @@ pub(super) async fn post_api_threads(
                 .max()
                 .unwrap_or(0)
                 + 1;
-            (
-                pin_number,
-                pin_number,
-                format!(
+            let breadcrumb = match (image_anchor.x_end_pct, image_anchor.y_end_pct) {
+                (Some(x_end), Some(y_end)) => format!(
+                    "region {pin_number} from {}%,{}% to {}%,{}%",
+                    format_basis_points(image_anchor.x_pct),
+                    format_basis_points(image_anchor.y_pct),
+                    format_basis_points(x_end),
+                    format_basis_points(y_end)
+                ),
+                _ => format!(
                     "pin {pin_number} at {}%,{}%",
                     format_basis_points(image_anchor.x_pct),
                     format_basis_points(image_anchor.y_pct)
                 ),
-            )
+            };
+            (pin_number, pin_number, breadcrumb)
         } else {
             let (anchor_start, anchor_end) = text_anchor.expect("validated anchors");
             (anchor_start, anchor_end, breadcrumb)

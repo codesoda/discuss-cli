@@ -344,7 +344,7 @@ mod tests {
             x_end_pct: Some(7000),
             y_end_pct: Some(9000),
         });
-        earlier.breadcrumb = "pin 1 at 12.5%,50%".to_string();
+        earlier.breadcrumb = "region 1 from 12.5%,50% to 70%,90%".to_string();
 
         let mut state = State::default();
         state.add_thread(later);

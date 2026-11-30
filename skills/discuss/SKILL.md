@@ -487,7 +487,7 @@ curl -s -X POST "$API_BASE/api/agent/status" -H 'Content-Type: application/json'
 - `session.done` → final transcript payload with optional `verdict: {optionId, label, feedback?, decidedAt}`
 Voice audio paths are session-local: `session.done` and saved transcript archives omit `audioId` and `audioPath`. Process shutdown removes the audio; consume it during the session.
 
-- `thread.created` → `{id, fileId, kind, anchorStart, anchorEnd, imageAnchor?, elementAnchor?, audioId?, audioPath?, snippet, text, breadcrumb, createdAt}`; image breadcrumbs identify pin coordinates, static HTML anchors include selector fallbacks and `outerHtml`, and live anchors additionally include `route` and `accessibleName`. `kind: "agent"` with an `a-N` id is the echo of your own pre-annotation — ignore it
+- `thread.created` → `{id, fileId, kind, anchorStart, anchorEnd, imageAnchor?, elementAnchor?, audioId?, audioPath?, snippet, text, breadcrumb, createdAt}`; image breadcrumbs identify pin coordinates (`pin N at X%,Y%`) or region bounds (`region N from X%,Y% to X%,Y%`), static HTML anchors include selector fallbacks and `outerHtml`, and live anchors additionally include `route` and `accessibleName`. `kind: "agent"` with an `a-N` id is the echo of your own pre-annotation — ignore it
 - `thread.resolved` → `{threadId, resolution: {decision, resolvedAt, resolvedBy?}}`
 - `thread.unresolved` → `{threadId}`
 - `thread.deleted` → `{threadId}`

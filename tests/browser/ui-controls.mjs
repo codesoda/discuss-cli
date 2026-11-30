@@ -138,6 +138,49 @@ test('Escape suppression survives a delayed pointer release and resets for the n
   assert.equal(vm.runInContext('suppressImageClick', h.context), false);
 });
 
+test('a straight horizontal drag suppresses the trailing click instead of dropping a pin', () => {
+  const h = imageHarness();
+  h.listeners.get('pointerdown')({ pointerId: 1, button: 0, clientX: 10, clientY: 40, preventDefault() {} });
+  h.listeners.get('pointermove')({ pointerId: 1, clientX: 120, clientY: 40 });
+  h.listeners.get('pointerup')({ pointerId: 1, clientX: 120, clientY: 40 });
+  assert.equal(vm.runInContext('suppressImageClick', h.context), true);
+  assert.equal(h.opened.length, 0);
+  assert.equal(h.layer.children.length, 0);
+});
+
+test('R with Ctrl, Cmd, or Alt does not start keyboard region selection', () => {
+  const h = imageHarness();
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+    const event = { key: 'r', [modifier]: true, preventDefault() { this.prevented = true; } };
+    h.listeners.get('keydown')(event);
+    assert.notEqual(event.prevented, true, modifier);
+    assert.equal(vm.runInContext('cancelImageSelection', h.context), null, modifier);
+  }
+  assert.equal(h.layer.children.length, 0);
+});
+
+test('leaving the image ends keyboard region mode so Escape reaches the next control', () => {
+  const h = imageHarness();
+  h.key('r');
+  assert.notEqual(vm.runInContext('cancelImageSelection', h.context), null);
+  h.listeners.get('blur')();
+  assert.equal(vm.runInContext('cancelImageSelection', h.context), null);
+  assert.equal(h.layer.children.length, 0);
+  const escape = h.key('Escape', h.docListeners.get('keydown'));
+  assert.notEqual(escape.prevented, true);
+});
+
+test('saved region outlines let clicks and drags through; the numbered marker opens the thread', () => {
+  assert.match(page, /\.image-region \{[^}]*pointer-events: none;/);
+  const pins = between('  function renderImagePins(state)', '  function markerStackForAnchor(anchor)');
+  assert.doesNotMatch(pins, /box\.addEventListener/);
+  assert.match(pins, /marker\.addEventListener\('click'/);
+});
+
+test('optimistic region breadcrumb matches the server format', () => {
+  assert.match(page, /`region \$\{pinNumber\} from \$\{formatImagePercent\(imageAnchor\.xPct\)\}%,\$\{formatImagePercent\(imageAnchor\.yPct\)\}% to \$\{formatImagePercent\(imageAnchor\.xEndPct\)\}%,\$\{formatImagePercent\(imageAnchor\.yEndPct\)\}%`/);
+});
+
 test('demo strip stays off-black with one consistently sized dropdown and no empty spacing', () => {
   assert.match(page, /--demo-bg: #1b1b1b;/);
   assert.match(page, /\.demo-strip \{[^}]*gap: 10px;[^}]*background: var\(--demo-bg\);/);
@@ -153,27 +196,29 @@ test('settings theme and folding controls stay inside the dialog; Tab skips disa
   assert.doesNotMatch(dropdown, /settings-dialog/);
   assert.match(page, /\.settings-dialog \.theme-menu-list \{ position: static;/);
   let handler;
-  const first = { getClientRects: () => [1], focus() { focused = this; } };
-  const disabled = { disabled: true, getClientRects: () => [1] };
-  const hidden = { getClientRects: () => [] };
-  const checkbox = { getClientRects: () => [1], focus() { focused = this; } };
-  const last = { getClientRects: () => [1], focus() { focused = this; } };
   let focused;
+  const control = (extra = {}) => ({ getClientRects: () => [1], focus() { focused = this; }, ...extra });
+  const first = control();
+  const checkbox = control();
+  const last = control();
+  // Unreachable controls sit after `last`: without the disabled or hidden
+  // filter, Tab from `last` would move to them instead of wrapping.
+  const disabled = control({ disabled: true });
+  const hidden = control({ getClientRects: () => [] });
+  const all = [first, checkbox, last, disabled, hidden];
   const context = vm.createContext({
     settingsModal: { addEventListener: (_, fn) => { handler = fn; },
-      querySelectorAll: () => [first, hidden, checkbox, last] },
+      querySelectorAll: selector => selector.includes(':not(:disabled)') ? all.filter(item => !item.disabled) : all },
     settingsToggle: { focus() {} },
     document: { activeElement: last },
     closeSettings() {},
   });
   vm.runInContext(between("  settingsModal.addEventListener('keydown'", "  settingsThemeList.addEventListener('keydown'"), context);
   handler({ key: 'Tab', shiftKey: false, preventDefault() {} });
-  assert.equal(focused, first);
+  assert.equal(focused, first, 'Tab from last wraps past disabled and hidden controls');
   context.document.activeElement = first;
   handler({ key: 'Tab', shiftKey: true, preventDefault() {} });
-  assert.equal(focused, last);
-  assert.match(page, /querySelectorAll\('button:not\(:disabled\), input:not\(:disabled\)'\)/);
-  assert.equal(disabled.disabled, true);
+  assert.equal(focused, last, 'Shift+Tab from first wraps to the last reachable control');
 });
 
 test('settings checkbox restores and persists folding without removing heading controls', () => {

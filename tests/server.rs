@@ -3576,7 +3576,15 @@ async fn post_api_threads_assigns_image_pins_and_emits_coordinates() {
     assert_eq!(snapshot.threads[0].snippet, "");
     assert_eq!(snapshot.threads[0].breadcrumb, "pin 1 at 42.17%,17%");
     assert_eq!(snapshot.threads[1].anchor_start, 2);
+    assert_eq!(
+        snapshot.threads[1].breadcrumb,
+        "region 2 from 12%,24% to 83%,92%"
+    );
     assert_eq!(snapshot.threads[2].anchor_start, 3);
+    assert_eq!(
+        snapshot.threads[2].breadcrumb,
+        "region 3 from 0%,0% to 100%,100%"
+    );
     let snapshot_json = response_json(&get_path(addr, "/api/state").await);
     for (thread, anchor) in snapshot_json["threads"]
         .as_array()
@@ -3601,6 +3609,10 @@ async fn post_api_threads_assigns_image_pins_and_emits_coordinates() {
     for (event, anchor) in emitted.iter().zip(&anchors) {
         assert_eq!(event["payload"]["imageAnchor"], *anchor);
     }
+    assert_eq!(
+        emitted[1]["payload"]["breadcrumb"],
+        "region 2 from 12%,24% to 83%,92%"
+    );
 
     shutdown_tx.send(()).expect("send shutdown signal");
     timeout(Duration::from_secs(1), server)
