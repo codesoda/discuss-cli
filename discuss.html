@@ -457,6 +457,7 @@
   .settings-dialog .settings-heading { display: flex; align-items: center; justify-content: space-between; }
   .settings-dialog #hold-toggle { font: inherit; font-size: 13px; color: var(--ink); background: var(--card); border: 1px solid var(--line-strong); border-radius: 5px; padding: 7px; cursor: pointer; }
   .settings-dialog #hold-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .settings-dialog .settings-checkbox { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
   .settings-dialog p { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
   #inspect-banner { display: none !important; }
   body.review-complete .pane-tools { pointer-events: none; }
@@ -2507,6 +2508,9 @@
     <div class="settings-heading"><h2 id="settings-title">Settings</h2><button type="button" id="settings-close" aria-label="Close settings">×</button></div>
     <h3>Appearance</h3>
     <div class="theme-menu-list" id="settings-theme-list" role="menu" aria-label="Color theme"></div>
+    <h3>Document display</h3>
+    <label class="settings-checkbox"><input id="fold-sections-toggle" type="checkbox"> Collapsible sections</label>
+    <p>Show expand/collapse controls beside headings.</p>
     <h3>Changes</h3>
     <button id="hold-toggle" type="button" aria-pressed="false">Review changes before applying</button>
     <p>When on, agent changes wait for your review before they update the document.</p>
@@ -2552,7 +2556,6 @@
       <div class="pane-tools" id="pane-tools">
         <button id="edit-mode-toggle" type="button" aria-pressed="false" hidden>Edit</button><button id="inspect-toggle" type="button" aria-pressed="false" hidden>Interact</button>
         <div class="pane-menu" id="mode-menu"><button type="button" id="mode-menu-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu-list"></button><div class="pane-menu-list" id="mode-menu-list" role="menu" hidden></div></div>
-        <div class="pane-menu" id="document-menu"><button type="button" id="document-menu-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="document-menu-list" title="Document options">⋯</button><div class="pane-menu-list" id="document-menu-list" role="menu" hidden><button class="theme-menu-item" id="fold-sections-toggle" role="menuitemcheckbox" type="button" aria-checked="true">Allow sections to collapse <span class="selected" aria-hidden="true">✓</span></button></div></div>
         <span id="rewrite-wrap"><button class="toggle" id="rewrite-toggle" type="button" title="Request a rewrite" aria-haspopup="dialog" aria-expanded="false" hidden>Request rewrite…</button><div id="rewrite-popover" role="dialog" aria-label="Request a rewrite" hidden><textarea id="rewrite-instruction" placeholder="Describe the rewrite (optional)"></textarea><div class="rw-foot"><button type="button" id="rewrite-cancel">Cancel</button><button type="button" class="primary" id="rewrite-send">Request rewrite</button></div></div></span>
       </div>
       <div id="proposal-ribbon" role="region" aria-label="Proposed rewrite" aria-live="polite" hidden></div>
@@ -3649,7 +3652,7 @@
       control.disabled = true;
     });
     // Preferences remain available after Done; document mutations do not.
-    document.querySelectorAll('#settings-toggle, #settings-close, #settings-theme-list button').forEach(control => {
+    document.querySelectorAll('#settings-toggle, #settings-close, #settings-theme-list button, #fold-sections-toggle').forEach(control => {
       control.disabled = false;
     });
     const btn = document.getElementById('finish-review');
@@ -4314,8 +4317,7 @@
     const item = document.getElementById('fold-sections-toggle');
     if (!item) return;
     const on = foldSectionsEnabled();
-    item.classList.toggle('active', on);
-    item.setAttribute('aria-checked', on ? 'true' : 'false');
+    item.checked = on;
   }
 
   function attachCollapsibleSectionListeners() {
@@ -7482,9 +7484,6 @@
   const modeMenu = document.getElementById('mode-menu');
   const modeToggle = document.getElementById('mode-menu-toggle');
   const modeList = document.getElementById('mode-menu-list');
-  const documentMenu = document.getElementById('document-menu');
-  const documentToggle = document.getElementById('document-menu-toggle');
-  const documentList = document.getElementById('document-menu-list');
   const editModeToggle = document.getElementById('edit-mode-toggle');
   let editMode = false;
   let blockEditor = null; // { el, textarea, target, fileId, anchorIdx, sourceVersion, original, committing, cancelled }
@@ -8116,7 +8115,7 @@
     }
   });
 
-  // Settings is a dialog; the document and mode controls remain local to the pane.
+  // Settings is a dialog; the mode controls remain local to the pane.
   const settingsModal = document.getElementById('settings-modal');
   const settingsToggle = document.getElementById('settings-toggle');
   const settingsThemeList = document.getElementById('settings-theme-list');
@@ -8140,8 +8139,8 @@
   settingsModal.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); }
     if (event.key !== 'Tab') return;
-    const controls = [...settingsModal.querySelectorAll('button:not(:disabled)')]
-      .filter(button => button.getClientRects().length > 0);
+    const controls = [...settingsModal.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+      .filter(control => control.getClientRects().length > 0);
     const next = controls.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
     if (next < 0 || next === controls.length) {
       event.preventDefault();
@@ -8167,16 +8166,13 @@
   let modeHoverBlocked = false;
   function closePaneMenus() {
     modePinned = false;
-    for (const [button, list] of [[modeToggle, modeList], [documentToggle, documentList]]) {
-      list.hidden = true;
-      button.setAttribute('aria-expanded', 'false');
-    }
+    modeList.hidden = true;
+    modeToggle.setAttribute('aria-expanded', 'false');
   }
   function syncPaneMenus() {
     if (!modeMenu) return;
     const kind = fileKind();
     modeMenu.hidden = kind !== 'markdown' && kind !== 'html' && kind !== 'live';
-    documentMenu.hidden = kind !== 'markdown';
     const html = kind === 'html' || kind === 'live';
     const active = html ? (inspectOn ? 'Comment' : 'Interact') : (editMode ? 'Edit' : 'Comment');
     const modeIcons = {
@@ -8223,47 +8219,36 @@
   modeMenu.addEventListener('focusout', event => {
     if (!modePinned && !modeMenu.contains(event.relatedTarget) && !modeMenu.matches(':hover')) closePaneMenus();
   });
-  for (const [toggle, list] of [[modeToggle, modeList], [documentToggle, documentList]]) {
-    list.addEventListener('click', event => event.stopPropagation());
-    toggle.addEventListener('click', () => {
-      if (toggle === modeToggle) {
-        if (modePinned) {
-          closePaneMenus();
-          modeHoverBlocked = true;
-          return;
-        }
-        closePaneMenus();
-        modePinned = true;
-        list.hidden = false;
-        toggle.setAttribute('aria-expanded', 'true');
-        list.querySelector('button')?.focus();
-        return;
-      }
-      const wasHidden = list.hidden;
+  modeList.addEventListener('click', event => event.stopPropagation());
+  modeToggle.addEventListener('click', () => {
+    if (modePinned) {
       closePaneMenus();
-      list.hidden = !wasHidden;
-      toggle.setAttribute('aria-expanded', String(wasHidden));
-      if (wasHidden) list.querySelector('button')?.focus();
-    });
-    list.addEventListener('keydown', event => {
-      const items = [...list.querySelectorAll('button')];
-      const index = items.indexOf(document.activeElement);
-      if (event.key === 'Escape') { event.preventDefault(); modeHoverBlocked = true; closePaneMenus(); toggle.focus(); }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault(); items[(index + items.length + (event.key === 'ArrowDown' ? 1 : -1)) % items.length]?.focus();
-      }
-    });
-  }
-  document.getElementById('fold-sections-toggle').addEventListener('click', () => {
-    setFoldSections(!foldSectionsEnabled()); closePaneMenus(); documentToggle.focus();
+      modeHoverBlocked = true;
+      return;
+    }
+    closePaneMenus();
+    modePinned = true;
+    modeList.hidden = false;
+    modeToggle.setAttribute('aria-expanded', 'true');
+    modeList.querySelector('button')?.focus();
+  });
+  modeList.addEventListener('keydown', event => {
+    const items = [...modeList.querySelectorAll('button')];
+    const index = items.indexOf(document.activeElement);
+    if (event.key === 'Escape') { event.preventDefault(); modeHoverBlocked = true; closePaneMenus(); modeToggle.focus(); }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault(); items[(index + items.length + (event.key === 'ArrowDown' ? 1 : -1)) % items.length]?.focus();
+    }
+  });
+  document.getElementById('fold-sections-toggle').addEventListener('change', event => {
+    setFoldSections(event.target.checked);
   });
   document.addEventListener('click', event => { if (!event.target.closest('.pane-menu')) closePaneMenus(); });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && (!modeList.hidden || !documentList.hidden)) {
+    if (event.key === 'Escape' && !modeList.hidden) {
       event.preventDefault();
-      const toggle = !modeList.hidden ? modeToggle : documentToggle;
       modeHoverBlocked = true;
-      closePaneMenus(); toggle.focus();
+      closePaneMenus(); modeToggle.focus();
     }
   });
 
@@ -9845,10 +9830,6 @@
       const item = event.target.closest('.theme-menu-item');
       if (!item) return;
       event.stopPropagation();
-      if (item.id === 'fold-sections-toggle') {
-        setFoldSections(!foldSectionsEnabled());
-        return;
-      }
       const mode = item.getAttribute('data-mode');
       if (!THEME_MODES.includes(mode)) return;
       window.discussWritePref('theme', mode);

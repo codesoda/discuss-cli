@@ -680,8 +680,9 @@ mod tests {
         assert!(page.contains("id=\"demo-strip\""));
         assert!(page.contains("id=\"settings-modal\""));
         assert!(page.contains("Review changes before applying"));
-        assert!(page.contains("id=\"document-menu\""));
-        assert!(page.contains("Allow sections to collapse"));
+        assert!(page.contains("id=\"fold-sections-toggle\" type=\"checkbox\""));
+        assert!(page.contains("Collapsible sections"));
+        assert!(!page.contains("id=\"document-menu\""));
         assert!(page.contains("Expand all threads"));
         assert!(page.contains("Request rewrite…"));
         assert!(page.contains("className = 'inline-block-edit'"));

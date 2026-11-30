@@ -147,7 +147,7 @@ test('demo strip stays off-black with one consistently sized dropdown and no emp
   assert.match(page, /id="demo-scenarios" aria-label="Demo scenario"/);
 });
 
-test('settings theme options stay inside the dialog; Tab skips disabled and hidden controls', () => {
+test('settings theme and folding controls stay inside the dialog; Tab skips disabled and hidden controls', () => {
   const dropdown = between('  header .theme-menu-list {', '  header .theme-menu-list[hidden]');
   assert.match(dropdown, /position: absolute/);
   assert.doesNotMatch(dropdown, /settings-dialog/);
@@ -156,11 +156,12 @@ test('settings theme options stay inside the dialog; Tab skips disabled and hidd
   const first = { getClientRects: () => [1], focus() { focused = this; } };
   const disabled = { disabled: true, getClientRects: () => [1] };
   const hidden = { getClientRects: () => [] };
+  const checkbox = { getClientRects: () => [1], focus() { focused = this; } };
   const last = { getClientRects: () => [1], focus() { focused = this; } };
   let focused;
   const context = vm.createContext({
     settingsModal: { addEventListener: (_, fn) => { handler = fn; },
-      querySelectorAll: () => [first, hidden, last] },
+      querySelectorAll: () => [first, hidden, checkbox, last] },
     settingsToggle: { focus() {} },
     document: { activeElement: last },
     closeSettings() {},
@@ -168,15 +169,46 @@ test('settings theme options stay inside the dialog; Tab skips disabled and hidd
   vm.runInContext(between("  settingsModal.addEventListener('keydown'", "  settingsThemeList.addEventListener('keydown'"), context);
   handler({ key: 'Tab', shiftKey: false, preventDefault() {} });
   assert.equal(focused, first);
-  assert.match(page, /querySelectorAll\('button:not\(:disabled\)'\)/);
+  context.document.activeElement = first;
+  handler({ key: 'Tab', shiftKey: true, preventDefault() {} });
+  assert.equal(focused, last);
+  assert.match(page, /querySelectorAll\('button:not\(:disabled\), input:not\(:disabled\)'\)/);
   assert.equal(disabled.disabled, true);
+});
+
+test('settings checkbox restores and persists folding without removing heading controls', () => {
+  const settings = between('<div class="settings-backdrop" id="settings-modal"', '<div class="done-banner"');
+  assert.match(settings, /id="fold-sections-toggle" type="checkbox"/);
+  assert.doesNotMatch(between('<div class="pane-tools"', '<div id="proposal-ribbon"'), /fold-sections-toggle|document-menu/);
+  assert.match(page, /#settings-theme-list button, #fold-sections-toggle/);
+  const changes = [];
+  let saved = false;
+  const checkbox = { checked: true, addEventListener(type, callback) { this[type] = callback; } };
+  const context = vm.createContext({
+    document: { getElementById: () => checkbox },
+    window: { discussReadPref: () => saved, discussWritePref: (key, value) => { changes.push([key, value]); saved = value; } },
+    wrapCollapsibleSectionsDom: () => changes.push('wrap'),
+    unwrapCollapsibleSectionsDom: () => changes.push('unwrap'),
+    refreshMarkerAggregation() {}, scheduleReposition() {},
+  });
+  vm.runInContext(between('  function foldSectionsEnabled()', '  function wrapCollapsibleSectionsDom()')
+    + between('  function setFoldSections(on)', '  function attachCollapsibleSectionListeners()'), context);
+  vm.runInContext('syncFoldSectionsItem()', context);
+  assert.equal(checkbox.checked, false, 'saved false preference restores to checkbox');
+  vm.runInContext(between("  document.getElementById('fold-sections-toggle').addEventListener('change'", "  document.addEventListener('click', event => { if (!event.target.closest('.pane-menu'))"), context);
+  checkbox.change({ target: { checked: true } });
+  assert.equal(checkbox.checked, true);
+  assert.deepEqual(changes, [['foldSections', true], 'wrap']);
+  checkbox.change({ target: { checked: false } });
+  assert.deepEqual(changes.slice(-2), [['foldSections', false], 'unwrap']);
+  assert.match(page, /toggle\.className = 'section-toggle'/);
+  assert.match(page, /if \(!foldSectionsEnabled\(\)\) return;/);
 });
 
 test('pane controls exist before saved Edit mode restores and tool clicks bypass capture editing', () => {
   const restored = page.indexOf("  setEditMode(window.discussReadPref('editMode', false) === true");
   for (const [name, id] of [
     ['modeMenu', 'mode-menu'], ['modeToggle', 'mode-menu-toggle'], ['modeList', 'mode-menu-list'],
-    ['documentMenu', 'document-menu'], ['documentToggle', 'document-menu-toggle'], ['documentList', 'document-menu-list'],
   ]) {
     const declaration = page.indexOf(`const ${name} = document.getElementById('${id}')`);
     assert.ok(declaration >= 0 && declaration < restored, `${id} initialized before restore`);
@@ -215,20 +247,16 @@ test('mode trigger names its SVG-only current mode and hover menu survives popup
   const modeToggle = element();
   const modeList = element();
   modeList.hidden = true;
-  const documentMenu = element();
-  const documentToggle = element();
-  const documentList = element();
-  documentList.hidden = true;
   let kind = 'markdown';
   let editMode = false;
   let inspectOn = false;
   const document = { activeElement: null, createElement: element };
-  const context = vm.createContext({ modeMenu, modeToggle, modeList, documentMenu, documentToggle, documentList,
+  const context = vm.createContext({ modeMenu, modeToggle, modeList,
     document, fileKind: () => kind, reviewComplete: false, setEditMode: on => { editMode = on; },
     setInspectMode: on => { inspectOn = on; }, setRewriteOpen() {},
   });
   Object.defineProperties(context, { editMode: { get: () => editMode }, inspectOn: { get: () => inspectOn } });
-  vm.runInContext(between('  let modePinned = false;', "  document.getElementById('fold-sections-toggle')"), context);
+  vm.runInContext(between('  let modePinned = false;', "  document.getElementById('fold-sections-toggle').addEventListener('change'"), context);
   vm.runInContext('syncPaneMenus()', context);
   assert.equal(modeToggle.attrs['aria-label'], 'Mode: Comment');
   assert.equal(modeToggle.title, 'Mode: Comment');
@@ -280,15 +308,13 @@ test('mode trigger names its SVG-only current mode and hover menu survives popup
 
 test('Escape from a hover-open mode menu restores focus to Mode', () => {
   const modeToggle = { focus() { document.activeElement = this; } };
-  const documentToggle = { focus() { document.activeElement = this; } };
   const modeList = { hidden: false };
-  const documentList = { hidden: true };
   const document = { activeElement: null, addEventListener(_, handler) { this.onKeydown = handler; } };
   let closed = false;
-  vm.runInNewContext(between("  document.addEventListener('keydown', event => {\n    if (event.key === 'Escape' && (!modeList.hidden", "  const rewriteToggle = document.getElementById('rewrite-toggle')"), {
-    document, modeToggle, documentToggle, modeList, documentList,
+  vm.runInNewContext(between("  document.addEventListener('keydown', event => {\n    if (event.key === 'Escape' && !modeList.hidden)", "  const rewriteToggle = document.getElementById('rewrite-toggle')"), {
+    document, modeToggle, modeList,
     modeMenu: { contains: () => false },
-    closePaneMenus() { closed = true; modeList.hidden = true; documentList.hidden = true; },
+    closePaneMenus() { closed = true; modeList.hidden = true; },
   });
   const event = { key: 'Escape', preventDefault() { this.prevented = true; } };
   document.onKeydown(event);
@@ -338,7 +364,9 @@ test('controls are localized, keyboard operable and do not discard the existing 
   assert.match(page, /id="settings-modal"[^>]*hidden/);
   assert.match(page, /const documentControlSelector = '#pane-tools,/);
   assert.match(page, /id="mode-menu-list" role="menu" hidden/);
-  assert.match(page, /id="fold-sections-toggle" role="menuitemcheckbox"/);
+  assert.match(page, /<h3>Document display<\/h3>[\s\S]*<label[^>]*><input id="fold-sections-toggle" type="checkbox"> Collapsible sections<\/label>/);
+  assert.match(page, /Show expand\/collapse controls beside headings\./);
+  assert.doesNotMatch(page, /id="document-menu"/);
   assert.match(page, /id="show-all"[^>]*>Expand all threads/);
   assert.match(page, /id="demo-strip"[^>]*hidden/);
   assert.match(page, /image\.addEventListener\('pointercancel', clearSelection\)/);
