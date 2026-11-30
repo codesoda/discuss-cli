@@ -1,0 +1,250 @@
+// Dependency-free CDP smoke test for issue #61 HTML prototype live updates.
+// Usage: DISCUSS_URL=http://127.0.0.1:7791 CDP_URL=http://127.0.0.1:9226 FIXTURE_DIR=/tmp/discuss-fixture node tests/browser/html-live-update-smoke.mjs
+// Start discuss with FIXTURE_DIR/prototype.html (a copy of examples/prototype.html) and --no-open --no-save.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const discussUrl = process.env.DISCUSS_URL || 'http://127.0.0.1:7791';
+const cdpUrl = process.env.CDP_URL || 'http://127.0.0.1:9226';
+const fixtureDir = process.env.FIXTURE_DIR;
+if (!fixtureDir || !fs.existsSync(path.join(fixtureDir, 'prototype.html'))) {
+  throw new Error('FIXTURE_DIR must contain the prototype.html passed to discuss');
+}
+const original = fs.readFileSync(path.join(fixtureDir, 'prototype.html'), 'utf8');
+const button = '<button type="button" data-test="buy-team">Start trial</button>';
+assert.ok(original.includes(button), 'unexpected prototype fixture');
+const html = (label, withTarget = true) => original
+  .replace('<h1>Ship reliable software, faster.</h1>', `<h1>${label}</h1>`)
+  .replace(button, withTarget ? button : '');
+const runtimeErrors = [];
+const sockets = [];
+
+async function connect(webSocketDebuggerUrl) {
+  const socket = new WebSocket(webSocketDebuggerUrl);
+  sockets.push(socket);
+  let nextId = 0;
+  const pending = new Map();
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (message.id && pending.has(message.id)) {
+      const handlers = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) handlers.reject(new Error(JSON.stringify(message.error)));
+      else handlers.resolve(message.result);
+    }
+    if (message.method === 'Runtime.exceptionThrown') {
+      runtimeErrors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    }
+  };
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  function send(method, params = {}) {
+    const id = ++nextId;
+    socket.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+  async function evaluate(expression) {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+  }
+  async function waitFor(expression, description, attempts = 150) {
+    for (let i = 0; i < attempts; i++) {
+      const value = await evaluate(expression);
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error(`Timed out waiting for ${description}: ${expression}`);
+  }
+  async function click(point) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+  }
+  async function center(selector) {
+    return evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`);
+  }
+  async function framePoint(selector) {
+    return evaluate(`(() => {
+      const frame = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      const outer = frame.getBoundingClientRect();
+      const rect = frame.contentDocument.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: outer.x + rect.x + rect.width / 2, y: outer.y + rect.y + rect.height / 2 };
+    })()`);
+  }
+  return { send, evaluate, waitFor, click, center, framePoint };
+}
+
+async function api(pathname, body) {
+  const response = await fetch(`${discussUrl}${pathname}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${pathname}: ${response.status} ${await response.text()}`);
+  return response.json();
+}
+const state = async () => (await (await fetch(`${discussUrl}/api/state`)).json());
+async function waitForState(predicate, description) {
+  for (let i = 0; i < 150; i++) {
+    const current = await state();
+    if (predicate(current)) return current;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out waiting for API state: ${description}`);
+}
+const frameText = label => `document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === ${JSON.stringify(label)}`;
+const detached = id => `document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]')?.classList.contains('orphaned')`;
+const online = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
+let secondTarget;
+let browser;
+try {
+  const targets = await (await fetch(`${cdpUrl}/json`)).json();
+  const target = targets.find(item => item.type === 'page');
+  if (!target) throw new Error('Chrome exposes no page target');
+  const first = await connect(target.webSocketDebuggerUrl);
+  await first.send('Runtime.enable');
+  await first.send('Page.enable');
+  await first.send('Network.enable');
+  // CDP offline does not necessarily close an already-open EventSource. Force
+  // its normal error/reconnect path so these events really are missed.
+  await first.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.EventSource = class SmokeEventSource extends EventSource {
+      constructor(url, options) {
+        super(url, options);
+        if (url.includes('/api/events?client=page')) window.__smokeEventSource = this;
+      }
+    };
+  ` });
+  await first.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await first.send('Page.navigate', { url: discussUrl });
+  await first.waitFor(`!!document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')`, 'initial prototype');
+  await first.waitFor(`document.body.classList.contains('inspecting')`, 'default Comment mode');
+  await first.click(await first.framePoint('[data-test="buy-team"]'));
+  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'element editor');
+  await first.evaluate(`(() => {
+    const input = document.querySelector('.html-thread-editor textarea');
+    input.value = 'Live update anchor';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await first.click(await first.center('.html-thread-editor .save'));
+  const created = await waitForState(s => s.threads?.length === 1 && s.threads[0].elementAnchor && !s.threads[0].orphaned, 'created element thread');
+  const id = created.threads[0].id;
+  await first.waitFor(`!!document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]')`, 'rendered thread card');
+
+  const startingUrl = await first.evaluate('location.href');
+  await first.evaluate(`document.querySelector('.html-review').__smokeIdentity = true`);
+  for (const label of ['First push', 'Second push', 'Final push']) await api('/api/source', { fileId: 'f-1', html: html(label) });
+  await first.waitFor(frameText('Final push'), 'last of three rapid pushes');
+  assert.equal(await first.evaluate(`document.querySelector('.html-review').__smokeIdentity === true && location.href === ${JSON.stringify(startingUrl)}`), true, 'wrapper and top page remain mounted');
+  await first.waitFor(`!${detached(id)}`, 'thread attached after rapid pushes');
+  await api('/api/source', { fileId: 'f-1', html: html('', false) });
+  await first.waitFor(detached(id), 'removed target detached in DOM');
+  assert.equal((await waitForState(s => s.threads[0]?.orphaned, 'server detachment')).threads[0].orphaned, true);
+  await api('/api/source', { fileId: 'f-1', html: html('Restored') });
+  await first.waitFor(`!${detached(id)} && ${frameText('Restored')}`, 'restored target reattached in DOM');
+  await waitForState(s => s.threads[0] && !s.threads[0].orphaned, 'server reattachment');
+  console.log('PASS rapid updates, wrapper identity, detach and reattach');
+
+  await first.click(await first.framePoint('[data-test="buy-team"]'));
+  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'second editor');
+  await first.evaluate(`(() => {
+    const input = document.querySelector('.html-thread-editor textarea');
+    input.value = 'Keep this across an update';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await api('/api/source', { fileId: 'f-1', html: html('', false) });
+  await first.waitFor(`document.querySelector('.html-thread-editor .prototype-selection-status')?.textContent.includes('Element is gone')`, 'missing editor anchor checked');
+  assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor .save').disabled && document.querySelector('.html-thread-editor textarea').value === 'Keep this across an update'`), true);
+  await first.click(await first.center('.html-thread-editor .save'));
+  assert.equal((await state()).threads.length, 1, 'disabled Save must not create a thread');
+  await first.click(await first.framePoint('h1'));
+  await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Keep this across an update'`, 'draft carried to new element');
+  await first.click(await first.center('.html-thread-editor .cancel'));
+  console.log('PASS editor gating, unsent text and re-selection');
+
+  const addedPath = path.join(fixtureDir, 'added.html');
+  fs.writeFileSync(addedPath, html('Added file'));
+  await first.send('Network.emulateNetworkConditions', offline);
+  assert.equal(await first.evaluate(`!!window.__smokeEventSource?.onerror`), true, 'page stream is connected');
+  await first.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  let added;
+  try {
+    await api('/api/source', { fileId: 'f-1', html: html('Missed while offline') });
+    added = await api('/api/files', { path: addedPath });
+    assert.equal(await first.evaluate(`!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]') && !(${frameText('Missed while offline')})`), true, 'offline tab has not received either update');
+  } finally {
+    await first.send('Network.emulateNetworkConditions', online);
+  }
+  await first.waitFor(`!!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]')`, 'missed file recovered', 250);
+  try {
+    await first.waitFor(frameText('Missed while offline'), 'missed source recovered', 250);
+  } catch (error) {
+    const frame = await first.evaluate(`(() => {
+      const node = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      return { src: node.src, requestedVersion: node.dataset.requestedVersion,
+        loadedVersion: node.contentDocument?.querySelector('script[src*="discuss-inspect"]')?.dataset.discussSourceVersion,
+        heading: node.contentDocument?.querySelector('h1')?.textContent };
+    })()`);
+    throw new Error(`${error.message}; frame=${JSON.stringify(frame)}; serverVersion=${(await state()).fileSourceVersions['f-1']}`);
+  }
+  await first.click(await first.center(`.file-item[data-file-id="${added.file.id}"]`));
+  await first.waitFor(frameText('Added file'), 'new file opens');
+  await api('/api/source', { fileId: 'f-1', html: html('Updated while inactive') });
+  await first.click(await first.center('.file-item[data-file-id="f-1"]'));
+  await first.waitFor(frameText('Updated while inactive'), 'inactive file reloads on switch');
+  console.log('PASS stream.sync recovery, added file and inactive update');
+
+  const browserVersion = await (await fetch(`${cdpUrl}/json/version`)).json();
+  browser = await connect(browserVersion.webSocketDebuggerUrl);
+  secondTarget = (await browser.send('Target.createTarget', { url: discussUrl })).targetId;
+  let secondInfo;
+  for (let i = 0; i < 50 && !secondInfo; i++) {
+    secondInfo = (await (await fetch(`${cdpUrl}/json`)).json()).find(item => item.id === secondTarget);
+    if (!secondInfo) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (!secondInfo) throw new Error('Second CDP page target not found');
+  const second = await connect(secondInfo.webSocketDebuggerUrl);
+  await second.send('Runtime.enable');
+  await second.send('Page.enable');
+  await second.send('Network.enable');
+  await second.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await second.waitFor(frameText('Updated while inactive'), 'second tab initial version');
+  const oldVersion = await second.evaluate(`document.querySelector('.prototype-frame').contentDocument.querySelector('script[src*="discuss-inspect"]').dataset.discussSourceVersion`);
+  await second.send('Network.emulateNetworkConditions', offline);
+  try {
+    await browser.send('Target.activateTarget', { targetId: target.id });
+    await api('/api/source', { fileId: 'f-1', html: html('Missing in second tab', false) });
+    await first.waitFor(detached(id), 'first tab detects detachment');
+    await waitForState(s => s.threads[0]?.orphaned === true, 'first tab server detachment');
+    await api('/api/source', { fileId: 'f-1', html: html('Latest restored') });
+    await first.waitFor(`!${detached(id)} && ${frameText('Latest restored')}`, 'first tab latest document');
+    await waitForState(s => s.threads[0] && !s.threads[0].orphaned, 'latest server attachment');
+  } finally {
+    await second.send('Network.emulateNetworkConditions', online);
+  }
+  // The old iframe reports the wrong detached set. Its sourceVersion must not
+  // be allowed to undo the result of the newest document, even across tabs.
+  const latestVersion = (await state()).fileSourceVersions['f-1'];
+  assert.ok(Number(oldVersion) < latestVersion, 'second tab has an older document');
+  const staleResponse = await fetch(`${discussUrl}/api/anchors/resolve`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileId: 'f-1', sourceVersion: Number(oldVersion), detachedThreadIds: [id] }),
+  });
+  assert.equal(staleResponse.status, 409, 'server rejects the stale tab version');
+  await second.evaluate(`document.querySelector('.prototype-frame').contentWindow.eval(${JSON.stringify(`parent.postMessage({type: 'discuss:anchors-resolved', sourceVersion: ${Number(oldVersion)}, detached: [${JSON.stringify(id)}]}, location.origin)`)})`);
+  await second.waitFor(frameText('Latest restored'), 'second tab catches up', 250);
+  await second.waitFor(`!${detached(id)}`, 'second tab latest attached state', 250);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.notEqual((await state()).threads[0].orphaned, true, 'stale tab must not overwrite latest anchor state');
+  assert.deepEqual(runtimeErrors, [], 'no Runtime.exceptionThrown in either tab');
+  console.log('PASS two-tab stale report rejected; no Runtime.exceptionThrown');
+  console.log(JSON.stringify({ ok: true, threadId: id, addedFileId: added.file.id, checks: 5 }));
+} finally {
+  // The target was created by this test; do not close unrelated Chrome tabs.
+  if (secondTarget) await browser.send('Target.closeTarget', { targetId: secondTarget });
+  for (const socket of sockets) socket.close();
+  fs.rmSync(path.join(fixtureDir, 'added.html'), { force: true });
+}

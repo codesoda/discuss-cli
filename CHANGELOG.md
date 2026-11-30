@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Update HTML prototypes without restarting** — save a changed prototype, then push it into the open session with `POST /api/source`; its iframe reloads and element threads detach or reattach as needed. `POST /api/files` adds another HTML file from the original prototype's directory or a subfolder for side-by-side review. Per-file source versions reject stale anchor reports and thread creation. Closes [#61](https://github.com/codesoda/discuss-cli/issues/61).
+
 ### Fixed
 
 - **Missed agent replies after SSE gaps** — the review page now recovers takes, replies, resolutions, deletes and drafts that were saved while its event stream was disconnected, lagging, or not yet subscribed during page load. It does this without a reload, without losing unsent text or pending changes, and without going back to older state. Closes [#73](https://github.com/codesoda/discuss-cli/issues/73).

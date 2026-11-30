@@ -3145,12 +3145,17 @@
       if (!isHtmlFile(fileId)) continue;
       const version = Number(rawVersion);
       if (!Number.isSafeInteger(version) || version < 0) continue;
+      // Reload only when this snapshot reveals a newer version, or the frame
+      // reported an older one. A frame that has not reported yet was loaded at
+      // the version already known, so the first sync must not reload it.
       if (version > (appliedSourceVersions.get(fileId) || 0)) {
         appliedSourceVersions.set(fileId, version);
         lastDetachedByFile.delete(fileId);
         pendingDetachedByFile.delete(fileId);
+        markHtmlFrameStale(fileId);
+      } else if (htmlFrameVersions.has(fileId) && htmlFrameVersions.get(fileId) < version) {
+        markHtmlFrameStale(fileId);
       }
-      if ((htmlFrameVersions.get(fileId) ?? -1) < version) markHtmlFrameStale(fileId);
     }
     const local = loadState();
     const next = cloneState(local);
@@ -5331,6 +5336,11 @@
     if (message.type === 'discuss:ready') {
       if (hasVersion) {
         htmlFrameVersions.set(activeFileId, messageVersion);
+        // The served document carries the server's current version, so it is
+        // safe to learn from (a runtime-added file starts with none known).
+        if (messageVersion > (appliedSourceVersions.get(activeFileId) || 0)) {
+          appliedSourceVersions.set(activeFileId, messageVersion);
+        }
         if (messageVersion >= (appliedSourceVersions.get(activeFileId) || 0)) staleHtmlFrames.delete(activeFileId);
       }
       if (newThreadEditor?.classList.contains('html-thread-editor') && activeNewThreadDraft?.elementAnchor) {

@@ -4,20 +4,19 @@ use std::io::Read;
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use axum::Json;
-use axum::extract::rejection::JsonRejection;
-use chrono::Utc;
-use serde::Deserialize;
-
-use crate::events::{Event, EventKind};
-use crate::sse::BroadcastEvent;
-use crate::state::{File, FileMeta};
-
 use axum::body::Body;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State as AxumState};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use serde::Deserialize;
 
-use crate::state::{FileId, FileKind};
+use super::app_state::AppState;
+use super::response::api_error_response;
+use crate::events::{Event, EventKind};
+use crate::sse::BroadcastEvent;
+use crate::state::{File, FileId, FileKind, FileMeta};
 
 pub(super) const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
 
@@ -182,9 +181,6 @@ pub(super) async fn post_api_files(
     }
     (StatusCode::CREATED, Json(payload)).into_response()
 }
-
-use super::app_state::AppState;
-use super::response::api_error_response;
 
 pub(super) async fn get_html_file(
     AxumState(app_state): AxumState<AppState>,

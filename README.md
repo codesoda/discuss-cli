@@ -20,12 +20,12 @@ Engineers share most non-code work as markdown: PRDs, design docs, RFCs, post-mo
 - **Multi-file sessions** — `discuss a.md b.md c.md` reviews several files in one session with a file sidebar.
 - **Image review** — `discuss mockup.png` renders the image. Drop numbered pins to anchor threads to coordinates.
 - **First-class diff review** — `discuss diff` opens the staged git diff with per-hunk syntax highlighting and line-anchored threads. It combines with the file list: `discuss plan.md diff HEAD~1..HEAD`.
-- **HTML prototype review** — `discuss prototype.html` renders the local prototype and its relative assets in a sandboxed iframe. Clicking an element anchors a thread to it with resilient selector fallbacks; Interact mode hands clicks back to the prototype.
+- **HTML prototype review** — `discuss prototype.html` renders the local prototype and its relative assets in a sandboxed iframe. Clicking an element anchors a thread to it with resilient selector fallbacks; Interact mode hands clicks back to the prototype. Push saved changes into the open session or add another HTML file for comparison.
 - **Live website review** — `discuss http://localhost:3000` proxies a running app through a second loopback origin, preserving root assets, app APIs, WebSockets, and SPA routes while injecting the element inspector.
 - **Rich rendering** — Prism highlights tagged code fences (e.g. ` ```rust `, ` ```diff-typescript `). ` ```mermaid ` fences render as diagrams. YAML frontmatter renders as a collapsed, threadable block. See [Prism's supported languages](https://prismjs.com/#supported-languages).
 - **Takes vs replies** — the agent posts *takes* (its view), humans post *replies*. The UI renders them distinctly so you can tell who said what.
 - **Agent pre-annotations** — an agent that edited the doc can open `kind: "agent"` threads before you start reading. Each one marks a change and explains it.
-- **Live source updates** — the agent can push new markdown into a running session via `POST /api/source`. Threads re-anchor without a restart.
+- **Live source updates** — the agent can push new markdown or static HTML into a running session via `POST /api/source`. Markdown threads re-anchor; HTML element threads re-resolve without a restart.
 - **Bidirectional** — the browser writes through a local REST API. The agent reads stdout events and writes back through the same API.
 - **Navigation and themes** — a thread summary popover lists all threads and jumps to any of them. The header shows agent status in place of draft/open counts, then restores the counts when activity ends. Unanswered comments show “Waiting for agent”; “Agent thinking” and “Agent replying” appear only when the agent reports those states. Open thread panels have ‹ / › prev/next buttons. The UI supports light, dark, and system themes.
 - **No review cloud.** One Rust binary, loopback-only local servers, one browser tab.
@@ -138,7 +138,16 @@ discuss ./prototype.html
 
 The prototype runs in a same-origin iframe sandboxed with `allow-scripts allow-same-origin`. Commenting is the default: hover to outline an element, then click it to open a thread. To drive the prototype itself — walk a flow, press its buttons — click **Interact** (or press `I`); press it again to return to commenting. Saved threads render as numbered in-frame markers. Opening a thread scrolls the prototype back to its element. Selectors use stable ids and data attributes when available. Structural fallbacks come next, then text similarity as a final reattachment fallback.
 
-Relative CSS, JavaScript, images, and fonts resolve from the HTML file's directory. Asset paths are canonicalized and cannot escape that directory. Root-absolute URLs such as `/img/logo.png` are not rewritten; use relative URLs. Served copies have CSP meta tags removed so the injected inspector can run. Closed shadow-root internals cannot be selected in v1; anchor the host instead. Live file watching/reload is not included, and `POST /api/source` is not supported for HTML files.
+Relative CSS, JavaScript, images, and fonts resolve from the original HTML file's directory. Asset paths are canonicalized and cannot escape that directory. Root-absolute URLs such as `/img/logo.png` are not rewritten; use relative URLs. Served copies have CSP meta tags removed so the injected inspector can run. Closed shadow-root internals cannot be selected in v1; anchor the host instead. Live file watching is not included.
+
+To iterate without restarting, save the new HTML to disk first, then push the same contents into the running session. `POST /api/source` updates the served HTML in memory only; it does not write the file. The iframe reloads in place. Threads on missing elements appear detached and reattach when those elements return. Hold edits does not apply to HTML.
+
+```sh
+jq -Rs '{fileId: "f-1", html: .}' prototype.html | \
+  curl -s -X POST "$API_BASE/api/source" -H 'Content-Type: application/json' -d @-
+```
+
+To compare versions instead, save another `.html` or `.htm` file beside the original (or in a subfolder), then add it to the sidebar with `POST /api/files {path}`. The file must be UTF-8 and at most 16 MiB; symlinks must resolve within a startup HTML file's directory. A session started without an HTML file cannot add one. Live, PR, and offline demo sessions cannot add files. Once there is a second file, supply `fileId` on requests that previously allowed it to be omitted.
 
 See [`examples/prototype.html`](examples/prototype.html) for a small fixture.
 
@@ -263,20 +272,21 @@ Agents should use the exact URLs in `session.started.payload.endpoints` rather t
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/state` | Current snapshot: threads, replies, takes, drafts, files, verdictConfig, sourceVersion |
+| `GET` | `/api/state` | Current snapshot: threads, replies, takes, drafts, files, verdictConfig, sourceVersion, fileSourceVersions (per-file source versions) |
 | `GET` | `/api/events` | SSE event stream (browser UI) |
 | `GET` | `/api/version` | Cached, non-fatal update check with release notes for every newer stable GitHub release |
 | `GET` | `/api/files/{fileId}/raw` | Raw bytes for an image file |
 | `GET` | `/files/{fileId}` | Served HTML prototype with inspector/base injection |
 | `GET` | `/files/{fileId}/assets/{*path}` | Sandboxed relative prototype asset |
-| `POST` | `/api/anchors/resolve` | Report detached HTML element anchors |
+| `POST` | `/api/anchors/resolve` | Report detached HTML element anchors; optional `sourceVersion` rejects stale reports with `409 stale_source_version` |
 | `GET` | `/api/files/{fileId}/blocks` | Server's commentable-block segmentation (`index`, `snippet`, `breadcrumb`, `sourceVersion`) for computing anchors |
 | `POST` | `/api/threads` | Create a thread. `fileId` is required when several files are loaded. Image threads add `imageAnchor`; HTML threads add `elementAnchor`; code-block threads may add `lineRange`. Optional `kind: "agent"` stores `text` as the opening take. Optional `sourceVersion` returns `409 stale_source_version` when the document changed. |
 | `POST` | `/api/threads/{id}/replies` | Add a **human** reply |
 | `POST` | `/api/threads/{id}/takes` | Add an **agent** take |
 | `POST` | `/api/threads/{id}/resolve` | Resolve a thread; optional `{decision}` body |
 | `POST` | `/api/threads/{id}/unresolve` | Unresolve |
-| `POST` | `/api/source` | Push new markdown into the running session: `{markdown, fileId?, threadAnchors}`. Each active thread on that file needs a new anchor or `"orphaned": true`. Coverage is strict; a partial list is rejected. Success bumps `sourceVersion` and broadcasts `source.updated`. Not supported for image or HTML files. |
+| `POST` | `/api/source` | Push Markdown `{markdown, fileId?, threadAnchors}` with strict active-thread coverage, or static HTML `{html, fileId?, threadAnchors?}` with anchors omitted or `[]`. HTML updates stay in memory, ignore Hold edits, and emit `source.updated` with `kind: "html"` and no `markdown`. 16 MiB body limit. Images and live sessions are rejected. |
+| `POST` | `/api/files` | Add a contained HTML file from disk with `{path}`; returns `201 {file: {id, path, kind}}`. Duplicate paths return `409 duplicate_file`; missing paths return 404. |
 | `POST` | `/api/pr/import` | PR mode only: internal/compatibility bearer-protected schema-v1 import endpoint; normal imports are automatic |
 | `POST` | `/api/pr/summary` | PR mode only: bearer-protected callback for the requested AI review summary |
 | `POST` | `/api/pr/publication-result` | PR mode only: internal/compatibility callback for applying a GitHub publication result |
@@ -294,7 +304,8 @@ One newline-delimited JSON object per line. The `/discuss` skill consumes them v
 | `reply.added` | Human posted a reply | `{id, threadId, text, createdAt}` |
 | `thread.resolved` / `thread.unresolved` | Resolution toggled | Resolve includes `resolution: {decision, resolvedAt, resolvedBy?}`. Attribution is caller-declared, not authenticated; omitted `resolvedBy` means unspecified (including legacy callers), not user-resolved. |
 | `thread.deleted` | Soft-delete | `{threadId}` |
-| `source.updated` | A live source update was applied | `{markdown, fileId, renderedHtml, threadAnchors, orphanedThreadIds, sourceVersion}` |
+| `source.updated` | A source update was applied | `{fileId, kind?, renderedHtml, threadAnchors, orphanedThreadIds, sourceVersion, markdown?}`; HTML has `kind: "html"` and omits `markdown` |
+| `file.added` | An HTML file was added | `{file: {id, path, kind}}` on stdout and SSE |
 | `prompt.suggest_done` | Idle timeout elapsed (`idle_timeout_secs`, default 600) with no review page event stream open; suppressed while one is open and emitted once per quiet stretch | Includes `idle_for_secs` |
 | `pr.imported` | Discuss's automatic `gh` import is installed | Concrete overview/changed-file IDs, seeded imported-thread IDs, warnings, and anchoring/publication reminders |
 | `pr.summary.requested` | PR reviewer opens Finish review | Agent generates the editable summary and calls the supplied protected callback |
@@ -317,7 +328,7 @@ What the skill handles:
 - Streaming stdout events via the agent's monitor-type tool, or via the polling fallback ([`skills/discuss/poller.sh`](skills/discuss/poller.sh)) when no such tool exists
 - Posting takes in response to user-opened threads
 - Pre-annotating agent-edited documents with `kind: "agent"` threads
-- Pushing regenerated markdown via `POST /api/source`
+- Pushing regenerated markdown or saved static HTML via `POST /api/source`, or adding HTML via `POST /api/files`
 - Self-bootstrapping the binary if it isn't installed
 
 ## License

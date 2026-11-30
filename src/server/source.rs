@@ -358,8 +358,12 @@ fn post_html_source(app_state: &AppState, file_id: FileId, html: String) -> Resp
             .map(|thread| thread.id.clone())
             .collect();
         let payload = serde_json::json!({
-            "fileId": file_id, "kind": "html", "renderedHtml": rendered_html,
-            "threadAnchors": thread_anchors, "orphanedThreadIds": orphaned_thread_ids, "sourceVersion": source_version,
+            "fileId": file_id,
+            "kind": "html",
+            "renderedHtml": rendered_html,
+            "threadAnchors": thread_anchors,
+            "orphanedThreadIds": orphaned_thread_ids,
+            "sourceVersion": source_version,
         });
         app_state.bus.publish(BroadcastEvent {
             kind: EventKind::SourceUpdated.to_string(),
