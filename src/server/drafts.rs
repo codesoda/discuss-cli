@@ -121,44 +121,33 @@ pub(super) async fn post_api_drafts_new_thread(
     };
 
     let key = NewThreadDraftKey::new(file_id.clone(), request.anchor_start, request.anchor_end);
-    if app_state
-        .state
-        .write()
-        .map(|mut state| state.upsert_new_thread_draft(key, draft.clone()))
-        .is_err()
-    {
-        return api_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "state lock poisoned while saving new-thread draft",
-        );
-    }
-    app_state.record_mutation();
-
-    let response = NewThreadDraftResponse {
-        scope: "newThread",
-        file_id,
-        anchor_start: request.anchor_start,
-        anchor_end: request.anchor_end,
-        text: draft.text,
-        updated_at,
-    };
-    let payload = match serde_json::to_value(&response) {
-        Ok(payload) => payload,
-        Err(error) => {
+    let response = {
+        let Ok(mut state) = app_state.state.write() else {
             return api_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
-                format!("failed to serialize new-thread draft: {error}"),
+                "state lock poisoned while saving new-thread draft",
             );
-        }
+        };
+        state.upsert_new_thread_draft(key, draft.clone());
+        let response = NewThreadDraftResponse {
+            scope: "newThread",
+            file_id,
+            anchor_start: request.anchor_start,
+            anchor_end: request.anchor_end,
+            text: draft.text,
+            updated_at,
+        };
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "draft.updated".to_string(),
+                payload: serde_json::to_value(&response).expect("draft serializes"),
+            },
+            state.review_revision(),
+        );
+        response
     };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: "draft.updated".to_string(),
-        payload: payload.clone(),
-    });
-
+    app_state.record_mutation();
     Json(response).into_response()
 }
 
@@ -186,42 +175,30 @@ fn clear_new_thread_draft(app_state: &AppState, request: ClearNewThreadDraftRequ
         Err(error) => return *error,
     };
     let key = NewThreadDraftKey::new(file_id.clone(), request.anchor_start, request.anchor_end);
-    if app_state
-        .state
-        .write()
-        .map(|mut state| state.clear_new_thread_draft(&key))
-        .is_err()
     {
-        return api_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "state lock poisoned while clearing new-thread draft",
-        );
-    }
-    app_state.record_mutation();
-
-    let cleared = NewThreadDraftCleared {
-        scope: "newThread",
-        file_id,
-        anchor_start: request.anchor_start,
-        anchor_end: request.anchor_end,
-    };
-    let payload = match serde_json::to_value(cleared) {
-        Ok(payload) => payload,
-        Err(error) => {
+        let Ok(mut state) = app_state.state.write() else {
             return api_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
-                format!("failed to serialize cleared new-thread draft: {error}"),
+                "state lock poisoned while clearing new-thread draft",
             );
-        }
-    };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: "draft.cleared".to_string(),
-        payload: payload.clone(),
-    });
-
+        };
+        state.clear_new_thread_draft(&key);
+        let cleared = NewThreadDraftCleared {
+            scope: "newThread",
+            file_id,
+            anchor_start: request.anchor_start,
+            anchor_end: request.anchor_end,
+        };
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "draft.cleared".to_string(),
+                payload: serde_json::to_value(cleared).expect("draft clear serializes"),
+            },
+            state.review_revision(),
+        );
+    }
+    app_state.record_mutation();
     Json(OkResponse { ok: true }).into_response()
 }
 
@@ -276,31 +253,22 @@ pub(super) async fn post_api_drafts_followup(
         }
 
         state.upsert_followup_draft(request.thread_id.clone(), draft.clone());
-
-        FollowupDraftResponse {
+        let response = FollowupDraftResponse {
             scope: "followup",
             thread_id: request.thread_id,
             text: draft.text,
             updated_at,
-        }
+        };
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "draft.updated".to_string(),
+                payload: serde_json::to_value(&response).expect("draft serializes"),
+            },
+            state.review_revision(),
+        );
+        response
     };
     app_state.record_mutation();
-    let payload = match serde_json::to_value(&response) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return api_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                format!("failed to serialize follow-up draft: {error}"),
-            );
-        }
-    };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: "draft.updated".to_string(),
-        payload: payload.clone(),
-    });
-
     Json(response).into_response()
 }
 
@@ -345,28 +313,18 @@ fn clear_followup_draft(app_state: &AppState, request: ClearFollowupDraftRequest
         }
 
         state.clear_followup_draft(&request.thread_id);
+        let cleared = FollowupDraftCleared {
+            scope: "followup",
+            thread_id: request.thread_id,
+        };
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "draft.cleared".to_string(),
+                payload: serde_json::to_value(cleared).expect("draft clear serializes"),
+            },
+            state.review_revision(),
+        );
     }
     app_state.record_mutation();
-
-    let cleared = FollowupDraftCleared {
-        scope: "followup",
-        thread_id: request.thread_id,
-    };
-    let payload = match serde_json::to_value(cleared) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return api_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                format!("failed to serialize cleared follow-up draft: {error}"),
-            );
-        }
-    };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: "draft.cleared".to_string(),
-        payload: payload.clone(),
-    });
-
     Json(OkResponse { ok: true }).into_response()
 }
