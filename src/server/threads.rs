@@ -176,12 +176,28 @@ pub(super) async fn post_api_threads(
                         "imageAnchor is required for image files",
                     );
                 };
-                if image_anchor.x_pct > 10_000 || image_anchor.y_pct > 10_000 {
+                if image_anchor.x_pct > 10_000
+                    || image_anchor.y_pct > 10_000
+                    || image_anchor.x_end_pct.is_some_and(|end| end > 10_000)
+                    || image_anchor.y_end_pct.is_some_and(|end| end > 10_000)
+                {
                     return api_error_response(
                         StatusCode::BAD_REQUEST,
                         "validation_error",
                         "imageAnchor coordinates must be between 0 and 10000 basis points",
                     );
+                }
+                match (image_anchor.x_end_pct, image_anchor.y_end_pct) {
+                    (None, None) => {}
+                    (Some(x_end), Some(y_end))
+                        if x_end > image_anchor.x_pct && y_end > image_anchor.y_pct => {}
+                    _ => {
+                        return api_error_response(
+                            StatusCode::BAD_REQUEST,
+                            "validation_error",
+                            "imageAnchor region requires both end coordinates strictly greater than its start coordinates",
+                        );
+                    }
                 }
                 if request.line_range.is_some() {
                     return api_error_response(
@@ -411,15 +427,21 @@ pub(super) async fn post_api_threads(
                 .max()
                 .unwrap_or(0)
                 + 1;
-            (
-                pin_number,
-                pin_number,
-                format!(
+            let breadcrumb = match (image_anchor.x_end_pct, image_anchor.y_end_pct) {
+                (Some(x_end), Some(y_end)) => format!(
+                    "region {pin_number} from {}%,{}% to {}%,{}%",
+                    format_basis_points(image_anchor.x_pct),
+                    format_basis_points(image_anchor.y_pct),
+                    format_basis_points(x_end),
+                    format_basis_points(y_end)
+                ),
+                _ => format!(
                     "pin {pin_number} at {}%,{}%",
                     format_basis_points(image_anchor.x_pct),
                     format_basis_points(image_anchor.y_pct)
                 ),
-            )
+            };
+            (pin_number, pin_number, breadcrumb)
         } else {
             let (anchor_start, anchor_end) = text_anchor.expect("validated anchors");
             (anchor_start, anchor_end, breadcrumb)

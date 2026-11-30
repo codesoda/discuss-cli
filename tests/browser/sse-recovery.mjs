@@ -69,6 +69,13 @@ async function visibleTake(page, threadId, text) {
   assert.equal(await page.locator(`.thread[data-thread-id="${threadId}"] .user-comment[data-kind="take"]`).filter({ hasText: text }).count(), 1);
 }
 
+// Expand all threads lives in the thread summary popover.
+async function expandAllThreads(page) {
+  await page.locator('#thread-summary-toggle').click();
+  await page.locator('#show-all').click();
+  await page.locator('#show-all[aria-pressed="true"]').waitFor();
+}
+
 async function browserPage(browser, url) {
   const context = await browser.newContext();
   await context.addInitScript(() => {
@@ -188,7 +195,7 @@ test('remote draft clear overtakes held successful save response without resurre
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
-    await page.locator('#show-all').click();
+    await expandAllThreads(page);
     const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
     let releaseSave;
     const saveGate = new Promise(resolve => { releaseSave = resolve; });
@@ -205,7 +212,7 @@ test('remote draft clear overtakes held successful save response without resurre
     await textarea.fill('Superseded saved draft');
     await savedOnServer;
     // The user stopped editing; a remote clear now supersedes the held success.
-    await page.locator('#show-all').focus();
+    await page.locator('#thread-summary-toggle').focus();
     await s.api('DELETE', '/api/drafts/followup', { threadId: id });
     assert.equal((await s.api('GET', '/api/state')).drafts.followup[id], undefined);
     const delivered = page.waitForResponse(response =>
@@ -230,7 +237,7 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
-    await page.locator('#show-all').click();
+    await expandAllThreads(page);
     const firstThread = page.locator(`.thread[data-thread-id="${first}"]`);
     const secondThread = page.locator(`.thread[data-thread-id="${second}"]`);
     const dirtyText = 'Unsent follow-up stays in editor';
@@ -354,7 +361,7 @@ test('typing a draft does not re-read state or rebuild the focused textarea', as
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
-    await page.locator('#show-all').click();
+    await expandAllThreads(page);
     let stateReads = 0;
     page.on('request', request => { if (new URL(request.url()).pathname === '/api/state') stateReads++; });
     const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
@@ -382,7 +389,7 @@ test('remote draft matching an earlier local value is not mistaken for our echo'
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
-    await page.locator('#show-all').click();
+    await expandAllThreads(page);
     const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
     const serverDraft = async () => (await s.api('GET', '/api/state')).drafts.followup[id]?.text;
     // Hold both writes after they commit, so Alpha and Beta share one dirty window.
@@ -413,7 +420,7 @@ test('remote draft matching an earlier local value is not mistaken for our echo'
     gates[0].release();
     await held(2);
     assert.equal(await serverDraft(), 'Beta');
-    await page.locator('#show-all').focus();
+    await page.locator('#thread-summary-toggle').focus();
     // Another client restores the earlier text while our write is unconfirmed.
     await s.api('POST', '/api/drafts/followup', { threadId: id, text: 'Alpha' });
     assert.equal(await serverDraft(), 'Alpha');

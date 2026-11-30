@@ -118,8 +118,9 @@ async function openScenario(page, server, key) {
   const url = key === 'tour' ? server.url : key === 'pr' ? server.payload.examplePrUrl : server.payload.localAppReviewUrl;
   if (key === 'pr') await waitForPr(server);
   await page.goto(url);
-  await page.waitForSelector('#demo-scenarios a', { timeout: 15000 });
-  await sleep(1000);
+  // The select is static HTML; its options appear once the demo state loads.
+  await page.waitForSelector('#demo-scenarios option', { state: 'attached', timeout: 15000 });
+  await sleep(1000); // Video pacing only: let the viewer see the page settle.
 }
 
 async function scene02() {
