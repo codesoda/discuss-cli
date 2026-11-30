@@ -47,78 +47,20 @@ pub(super) async fn post_api_files(
             "adding HTML files is not available in this session",
         );
     }
-    let path = match request.path.canonicalize() {
-        Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return api_error_response(StatusCode::NOT_FOUND, "not_found", "HTML file not found");
-        }
-        Err(_) => {
-            return api_error_response(
-                StatusCode::BAD_REQUEST,
-                "validation_error",
-                "invalid HTML file path",
-            );
-        }
-    };
-    if !app_state
-        .html_roots
-        .iter()
-        .any(|root| path.starts_with(root))
-        || !matches!(
-            path.extension()
-                .and_then(|ext| ext.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("html" | "htm")
-        )
-    {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "file must be an HTML file inside a startup root",
-        );
-    }
-    let Ok(metadata) = std::fs::metadata(&path) else {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "cannot inspect HTML file",
-        );
-    };
-    if !metadata.is_file() || metadata.len() > MAX_HTML_BYTES as u64 {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "HTML file must be regular and at most 16 MiB",
-        );
-    }
-    let Ok(disk) = std::fs::File::open(&path) else {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "cannot read HTML file",
-        );
-    };
-    let mut bytes = Vec::new();
-    if disk
-        .take(MAX_HTML_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() > MAX_HTML_BYTES
-    {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "HTML file exceeds 16 MiB or cannot be read",
-        );
-    }
-    let Ok(content) = String::from_utf8(bytes) else {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "HTML file must be UTF-8",
-        );
-    };
+    let roots = app_state.html_roots.clone();
+    let (path, content) =
+        match tokio::task::spawn_blocking(move || read_contained_html(&request.path, &roots)).await
+        {
+            Ok(Ok(read)) => read,
+            Ok(Err(response)) => return *response,
+            Err(_) => {
+                return api_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "HTML file read task failed",
+                );
+            }
+        };
     let canonical_path = path.clone();
     let path = path.to_string_lossy().into_owned();
     let file = {
@@ -180,6 +122,106 @@ pub(super) async fn post_api_files(
         );
     }
     (StatusCode::CREATED, Json(payload)).into_response()
+}
+
+/// Resolve, contain, and read one HTML file for `POST /api/files`. Runs on a
+/// blocking thread. The checks use the opened handle, and the handle must be
+/// the same file as the contained canonical path, so swapping the path for a
+/// symlink between checking and opening cannot import an outside file.
+fn read_contained_html(
+    requested: &FsPath,
+    roots: &[PathBuf],
+) -> std::result::Result<(PathBuf, String), Box<Response>> {
+    let reject = |message: &str| {
+        Box::new(api_error_response(
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            message.to_string(),
+        ))
+    };
+    let contained = |path: &FsPath| {
+        roots.iter().any(|root| path.starts_with(root))
+            && matches!(
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("html" | "htm")
+            )
+    };
+    let path = match requested.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Box::new(api_error_response(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "HTML file not found",
+            )));
+        }
+        Err(_) => return Err(reject("invalid HTML file path")),
+    };
+    if !contained(&path) {
+        return Err(reject("file must be an HTML file inside a startup root"));
+    }
+    // Refuse non-regular files before opening, so a FIFO cannot block open().
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(reject("HTML file must be a regular file")),
+        Err(_) => return Err(reject("cannot inspect HTML file")),
+    }
+    let Ok(disk) = std::fs::File::open(&path) else {
+        return Err(reject("cannot read HTML file"));
+    };
+    let Ok(opened) = disk.metadata() else {
+        return Err(reject("cannot inspect HTML file"));
+    };
+    if !opened.is_file() || opened.len() > MAX_HTML_BYTES as u64 {
+        return Err(reject("HTML file must be regular and at most 16 MiB"));
+    }
+    if !same_contained_file(&path, &opened, &contained) {
+        return Err(reject("HTML file changed while it was being added"));
+    }
+    let mut bytes = Vec::new();
+    if disk
+        .take(MAX_HTML_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > MAX_HTML_BYTES
+    {
+        return Err(reject("HTML file exceeds 16 MiB or cannot be read"));
+    }
+    let Ok(content) = String::from_utf8(bytes) else {
+        return Err(reject("HTML file must be UTF-8"));
+    };
+    Ok((path, content))
+}
+
+/// After opening, the path must still resolve inside a root to the very file
+/// that was opened.
+fn same_contained_file(
+    path: &FsPath,
+    opened: &std::fs::Metadata,
+    contained: &dyn Fn(&FsPath) -> bool,
+) -> bool {
+    let Ok(again) = path.canonicalize() else {
+        return false;
+    };
+    if again != path || !contained(&again) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(current) = std::fs::metadata(&again) else {
+            return false;
+        };
+        current.dev() == opened.dev() && current.ino() == opened.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = opened;
+        true
+    }
 }
 
 pub(super) async fn get_html_file(

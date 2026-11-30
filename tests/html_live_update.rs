@@ -419,6 +419,18 @@ async fn criterion_7_file_add_containment_and_validation_matrix() {
             s.post("/api/files", json!({"path":escape})).await.status(),
             400
         );
+        // A FIFO must be refused before open(), which would otherwise block.
+        let fifo = dir.path().join("pipe.html");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if made.is_ok_and(|status| status.success()) {
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                s.post("/api/files", json!({"path":fifo})),
+            )
+            .await
+            .expect("FIFO add must not block");
+            assert_eq!(response.status(), 400);
+        }
     }
     assert_eq!(s.state().await["files"].as_array().unwrap().len(), 3);
     assert_eq!(

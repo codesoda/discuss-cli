@@ -538,6 +538,9 @@ impl AppState {
             .iter()
             .map(|file| (file.id.clone(), state.file_source_revision(&file.id)))
             .collect();
+        // PR import takes the PR lock before State; release State first so the
+        // two paths cannot wait on each other.
+        drop(state);
         snapshot.verdict_config = self.verdict_config.as_ref().clone();
         snapshot.pr_session = self
             .pr_review

@@ -19,6 +19,7 @@ const html = (label, withTarget = true) => original
   .replace('<h1>Ship reliable software, faster.</h1>', `<h1>${label}</h1>`)
   .replace(button, withTarget ? button : '');
 const runtimeErrors = [];
+const fetchFailedRequests = [];
 const sockets = [];
 
 async function connect(webSocketDebuggerUrl) {
@@ -26,6 +27,7 @@ async function connect(webSocketDebuggerUrl) {
   sockets.push(socket);
   let nextId = 0;
   const pending = new Map();
+  let send;
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
     if (message.id && pending.has(message.id)) {
@@ -37,13 +39,17 @@ async function connect(webSocketDebuggerUrl) {
     if (message.method === 'Runtime.exceptionThrown') {
       runtimeErrors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     }
+    if (message.method === 'Fetch.requestPaused' && message.params.request.url.includes('/files/f-1?v=')) {
+      fetchFailedRequests.push(message.params.request.url);
+      send('Fetch.failRequest', { requestId: message.params.requestId, errorReason: 'BlockedByClient' }).catch(error => runtimeErrors.push(error.message));
+    }
   };
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  function send(method, params = {}) {
+  send = (method, params = {}) => {
     const id = ++nextId;
     socket.send(JSON.stringify({ id, method, params }));
     return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-  }
+  };
   async function evaluate(expression) {
     const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
@@ -64,7 +70,9 @@ async function connect(webSocketDebuggerUrl) {
   async function center(selector) {
     return evaluate(`(() => {
       const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      // The iframe can cover the middle of sidebar rows at this viewport.
+      const offset = document.querySelector(${JSON.stringify(selector)}).matches('.file-item') ? Math.min(15, rect.width / 2) : rect.width / 2;
+      return { x: rect.x + offset, y: rect.y + rect.height / 2 };
     })()`);
   }
   async function framePoint(selector) {
@@ -165,6 +173,27 @@ try {
   await first.click(await first.center('.html-thread-editor .cancel'));
   console.log('PASS editor gating, unsent text and re-selection');
 
+  // A failed iframe navigation must not permanently suppress a request for
+  // the same source version. CDP blocking applies to the page's child frame.
+  const previousVersion = (await state()).fileSourceVersions['f-1'];
+  await first.send('Network.setBlockedURLs', { urls: [`${discussUrl}/files/f-1*`] });
+  // Fetch interception guarantees a failed navigation when Network blocking
+  // does not apply to this child frame in the installed Chromium build.
+  await first.send('Fetch.enable', { patterns: [{ urlPattern: `*files/f-1*`, requestStage: 'Request' }] });
+  try {
+    await api('/api/source', { fileId: 'f-1', html: html('Retry after blocked frame') });
+    await first.waitFor(`document.querySelector('.prototype-frame')?.dataset.requestSettled === String(${previousVersion + 1})`, 'blocked iframe load settled');
+    assert.ok(fetchFailedRequests.some(url => url.includes(`/files/f-1?v=${previousVersion + 1}`)),
+      `CDP actually failed the iframe request: ${JSON.stringify(fetchFailedRequests)}`);
+    assert.equal(await first.evaluate(frameText('Retry after blocked frame')), false, 'blocked frame did not load new HTML');
+  } finally {
+    await first.send('Fetch.disable');
+    await first.send('Network.setBlockedURLs', { urls: [] });
+  }
+  await first.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  await first.waitFor(frameText('Retry after blocked frame'), 'iframe retries same version after stream.sync', 250);
+  console.log('PASS blocked iframe navigation retries after stream.sync');
+
   const addedPath = path.join(fixtureDir, 'added.html');
   fs.writeFileSync(addedPath, html('Added file'));
   await first.send('Network.emulateNetworkConditions', offline);
@@ -191,7 +220,25 @@ try {
     throw new Error(`${error.message}; frame=${JSON.stringify(frame)}; serverVersion=${(await state()).fileSourceVersions['f-1']}`);
   }
   await first.click(await first.center(`.file-item[data-file-id="${added.file.id}"]`));
-  await first.waitFor(frameText('Added file'), 'new file opens');
+  try {
+    await first.waitFor(frameText('Added file'), 'new file opens');
+  } catch (error) {
+    const details = await first.evaluate(`(() => ({
+      active: document.querySelector('.file-item.active')?.dataset.fileId,
+      bodyClass: document.body.className,
+      targetItems: [...document.querySelectorAll('.file-item[data-file-id=${added.file.id}]')].map(item => {
+        const r = item.getBoundingClientRect();
+        return { rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+          hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.outerHTML.slice(0, 120) };
+      }),
+      frames: [...document.querySelectorAll('.html-review')].map(wrapper => ({
+        fileId: wrapper.dataset.fileId, hidden: wrapper.hidden,
+        src: wrapper.querySelector('iframe')?.src,
+        heading: wrapper.querySelector('iframe')?.contentDocument?.querySelector('h1')?.textContent,
+      })),
+    }))()`);
+    throw new Error(`${error.message}; details=${JSON.stringify(details)}`);
+  }
   await api('/api/source', { fileId: 'f-1', html: html('Updated while inactive') });
   await first.click(await first.center('.file-item[data-file-id="f-1"]'));
   await first.waitFor(frameText('Updated while inactive'), 'inactive file reloads on switch');

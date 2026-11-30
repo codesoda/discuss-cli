@@ -3159,6 +3159,17 @@
     }
     const local = loadState();
     const next = cloneState(local);
+    // Adopt the shared source counter only when every non-HTML file is
+    // current here: then any gap came from HTML pushes recovered above, and a
+    // missed Markdown update still keeps its stale check.
+    const snapshotSourceVersion = Number(snapshot.sourceVersion);
+    if (Number.isSafeInteger(snapshotSourceVersion)
+      && snapshotSourceVersion > (local.sourceVersion || 0)
+      && snapshot.fileSourceVersions && typeof snapshot.fileSourceVersions === 'object'
+      && discussFiles.every(file => isHtmlFile(String(file.id))
+        || Number(snapshot.fileSourceVersions[file.id]) <= (appliedSourceVersions.get(String(file.id)) || 0))) {
+      next.sourceVersion = snapshotSourceVersion;
+    }
     const preserveAnchors = threads => {
       const known = new Map(threads.map(thread => [String(thread.id), thread]));
       return snapshot.threads.map(thread => {
@@ -3660,6 +3671,13 @@
     if (isHtmlFile(updatedFileId)) {
       lastDetachedByFile.delete(updatedFileId);
       pendingDetachedByFile.delete(updatedFileId);
+      // The push bumped the shared counter that Markdown and image threads
+      // are checked against; advance it as the Markdown branch below does.
+      if (Number.isSafeInteger(incomingVersion) && incomingVersion > (loadState().sourceVersion || 0)) {
+        const next = cloneState(loadState());
+        next.sourceVersion = incomingVersion;
+        setCurrentState(next);
+      }
       markHtmlFrameStale(updatedFileId);
       return;
     }
@@ -5275,8 +5293,17 @@
     const frame = htmlFrameWrappers.get(fileId)?.querySelector('.prototype-frame');
     if (!frame || frame.hasAttribute('data-live-review')) return;
     const version = appliedSourceVersions.get(fileId) || 0;
-    if (frame.dataset.requestedVersion === String(version)) return;
-    frame.dataset.requestedVersion = String(version);
+    const token = String(version);
+    // Skip a duplicate request while that load is in flight or after it
+    // succeeded. Allow a retry once it finished without reporting this
+    // version (for example, the request failed while the network was down).
+    if (frame.dataset.requestedVersion === token
+      && (frame.dataset.requestSettled !== token || (htmlFrameVersions.get(fileId) ?? -1) >= version)) return;
+    frame.dataset.requestedVersion = token;
+    delete frame.dataset.requestSettled;
+    frame.addEventListener('load', () => {
+      if (frame.dataset.requestedVersion === token) frame.dataset.requestSettled = token;
+    }, { once: true });
     frame.src = `/files/${encodeURIComponent(fileId)}?v=${version}`;
     staleHtmlFrames.delete(fileId);
   }
