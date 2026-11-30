@@ -56,16 +56,6 @@ pub(super) async fn post_api_done(
         Err(response) => return *response,
     };
 
-    let source = match app_state.current_source() {
-        Ok(source) => source,
-        Err(message) => {
-            return api_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                message,
-            );
-        }
-    };
     // Past validation, this request will emit a transcript. Claim the shared
     // finalization slot before taking the read lock so another demo scenario
     // cannot emit a second terminal transcript during the shutdown grace.
@@ -79,6 +69,17 @@ pub(super) async fn post_api_done(
     }
     let transcript = match app_state.state.read() {
         Ok(state) => {
+            let source = match app_state.current_source() {
+                Ok(source) => source,
+                Err(message) => {
+                    app_state.fail_done(finalization);
+                    return api_error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        message,
+                    );
+                }
+            };
             let transcript = build_transcript_with_source(&state, &source);
             match verdict {
                 Some(verdict) => transcript.with_verdict(verdict),

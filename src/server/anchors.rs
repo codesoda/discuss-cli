@@ -25,6 +25,8 @@ pub(super) struct ResolveAnchorsRequest {
     detached_thread_ids: Vec<ThreadId>,
     #[serde(default)]
     route: Option<String>,
+    #[serde(default)]
+    source_version: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,6 +86,16 @@ pub(super) async fn post_api_anchors_resolve(
                 "state lock poisoned while resolving element anchors",
             );
         };
+        if request
+            .source_version
+            .is_some_and(|version| version < state.file_source_revision(&file_id))
+        {
+            return api_error_response(
+                StatusCode::CONFLICT,
+                "stale_source_version",
+                "HTML source has changed; reload the frame before resolving anchors",
+            );
+        }
         let anchored_threads = state
             .get_threads()
             .into_iter()

@@ -23,10 +23,12 @@ use super::response::api_error_response;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SourceUpdateRequest {
-    markdown: String,
+    markdown: Option<String>,
+    #[serde(default)]
+    html: Option<String>,
     #[serde(default)]
     file_id: Option<FileId>,
-    thread_anchors: Vec<ThreadAnchorUpdate>,
+    thread_anchors: Option<Vec<ThreadAnchorUpdate>>,
     /// One line for the ribbon when the push is held as a proposal.
     #[serde(default)]
     summary: Option<String>,
@@ -83,8 +85,44 @@ pub(super) async fn post_api_source(
         }
     };
 
+    let file_id = match resolve_file_id(&app_state, request.file_id.clone()) {
+        Ok(file_id) => file_id,
+        Err(error) => return *error,
+    };
+    let kind = app_state.file_kind(&file_id);
+    if app_state.is_live() || kind == Some(FileKind::Image) {
+        return api_error_response(
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "source updates are not supported for live sessions or images",
+        );
+    }
+    if kind == Some(FileKind::Html) {
+        if request.markdown.is_some()
+            || request.html.is_none()
+            || request
+                .thread_anchors
+                .as_ref()
+                .is_some_and(|anchors| !anchors.is_empty())
+        {
+            return api_error_response(
+                StatusCode::BAD_REQUEST,
+                "validation_error",
+                "HTML updates require html and no markdown or threadAnchors",
+            );
+        }
+        return post_html_source(&app_state, file_id, request.html.expect("validated HTML"));
+    }
+    if request.html.is_some() || request.markdown.is_none() || request.thread_anchors.is_none() {
+        return api_error_response(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "markdown and threadAnchors are required for markdown/diff updates",
+        );
+    }
+    let markdown = request.markdown.expect("validated markdown");
     let mut updates: HashMap<ThreadId, ThreadAnchorUpdate> = HashMap::new();
-    for update in request.thread_anchors {
+    for update in request.thread_anchors.expect("validated anchors") {
         if !update.orphaned {
             let (Some(start), Some(end)) = (update.anchor_start, update.anchor_end) else {
                 return api_error_response(
@@ -132,21 +170,6 @@ pub(super) async fn post_api_source(
         }
     }
 
-    let file_id = match resolve_file_id(&app_state, request.file_id) {
-        Ok(file_id) => file_id,
-        Err(error) => return *error,
-    };
-    if matches!(
-        app_state.file_kind(&file_id),
-        Some(FileKind::Image | FileKind::Html)
-    ) {
-        return api_error_response(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "live source updates are not supported for image or HTML files",
-        );
-    }
-
     // Hold switch: the push waits in the ribbon like any proposal. The
     // agent's threadAnchors describe the full rewrite, so cannot be used
     // after partial acceptance. Accept re-anchors mechanically instead.
@@ -154,7 +177,7 @@ pub(super) async fn post_api_source(
         if !updates.is_empty()
             && app_state
                 .file(&file_id)
-                .is_some_and(|file| file.content == request.markdown)
+                .is_some_and(|file| file.content == markdown)
         {
             return api_error_response(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -169,7 +192,7 @@ pub(super) async fn post_api_source(
         return match create_proposal(
             &app_state,
             file_id,
-            &request.markdown,
+            &markdown,
             request.summary.unwrap_or_default(),
             base_version,
             "source",
@@ -187,7 +210,6 @@ pub(super) async fn post_api_source(
         };
     }
 
-    let markdown = request.markdown;
     let (threads, source_version, updated_file) = {
         let mut state = match app_state.state.write() {
             Ok(state) => state,
@@ -284,6 +306,80 @@ pub(super) async fn post_api_source(
         &threads,
         source_version,
     )
+}
+
+fn post_html_source(app_state: &AppState, file_id: FileId, html: String) -> Response {
+    let payload = {
+        let Ok(mut state) = app_state.state.write() else {
+            return api_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "state lock poisoned while updating HTML",
+            );
+        };
+        if app_state.done_started() {
+            return api_error_response(
+                StatusCode::CONFLICT,
+                "review_complete",
+                "this review session is already complete",
+            );
+        }
+        let Ok(mut source) = app_state.source.write() else {
+            return api_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "source lock poisoned while updating HTML",
+            );
+        };
+        let Some(file) = source.files.iter_mut().find(|file| file.id == file_id) else {
+            return api_error_response(
+                StatusCode::NOT_FOUND,
+                "unknown_file",
+                "HTML file not found",
+            );
+        };
+        file.content = html;
+        let rendered_html = render_file_html(file);
+        let source_version = state.bump_file_source_version(&file_id);
+        let threads = state.get_threads();
+        let thread_anchors: Vec<_> = threads
+            .iter()
+            .filter(|thread| thread.file_id == file_id)
+            .map(|thread| ThreadAnchorResponse {
+                thread_id: thread.id.clone(),
+                anchor_start: thread.anchor_start,
+                anchor_end: thread.anchor_end,
+                orphaned: thread.orphaned,
+            })
+            .collect();
+        let orphaned_thread_ids: Vec<_> = threads
+            .iter()
+            .filter(|thread| thread.file_id == file_id && thread.orphaned)
+            .map(|thread| thread.id.clone())
+            .collect();
+        let payload = serde_json::json!({
+            "fileId": file_id, "kind": "html", "renderedHtml": rendered_html,
+            "threadAnchors": thread_anchors, "orphanedThreadIds": orphaned_thread_ids, "sourceVersion": source_version,
+        });
+        app_state.bus.publish(BroadcastEvent {
+            kind: EventKind::SourceUpdated.to_string(),
+            payload: payload.clone(),
+        });
+        payload
+    };
+    app_state.record_mutation();
+    if let Err(error) = app_state.emitter.emit(&Event {
+        kind: EventKind::SourceUpdated,
+        at: Utc::now(),
+        payload: payload.clone(),
+    }) {
+        return api_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("failed to emit source.updated event: {error}"),
+        );
+    }
+    Json(payload).into_response()
 }
 
 /// Render the updated file, broadcast `source.updated` over SSE and stdout,

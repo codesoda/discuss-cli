@@ -41,6 +41,8 @@ pub struct StateSnapshot {
     pub review_revision: u64,
     #[serde(default)]
     pub files: Vec<FileMeta>,
+    #[serde(default)]
+    pub file_source_versions: HashMap<super::FileId, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict_config: Option<VerdictConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +214,7 @@ impl State {
             source_version: self.source_version,
             review_revision: self.review_revision,
             files: Vec::new(),
+            file_source_versions: HashMap::new(),
             verdict_config: None,
             pr_session: None,
             demo_scenarios: None,

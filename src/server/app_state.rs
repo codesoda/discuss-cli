@@ -76,6 +76,8 @@ pub struct AppState {
     pub bus: Arc<EventBus>,
     pub emitter: Arc<EventEmitter<Box<dyn Write + Send>>>,
     pub(super) source: Arc<std::sync::RwLock<Source>>,
+    pub(super) html_roots: Arc<Vec<PathBuf>>,
+    pub(super) loaded_paths: Arc<Vec<PathBuf>>,
     source_sync: Arc<Mutex<SourceSyncState>>,
     pub(super) proposals: Arc<Mutex<super::proposals::ProposalStore>>,
     pub(super) agent_status: Arc<Mutex<super::agent_status::AgentStatusStore>>,
@@ -118,6 +120,8 @@ impl AppState {
             bus,
             emitter,
             source: Arc::new(std::sync::RwLock::new(Source::default())),
+            html_roots: Arc::new(Vec::new()),
+            loaded_paths: Arc::new(Vec::new()),
             source_sync: Arc::new(Mutex::new(SourceSyncState::default())),
             proposals: Arc::new(Mutex::new(Default::default())),
             agent_status: Arc::new(Mutex::new(Default::default())),
@@ -158,7 +162,23 @@ impl AppState {
         )
     }
 
-    pub fn with_source(self, source: Source) -> Self {
+    pub fn with_source(mut self, source: Source) -> Self {
+        self.loaded_paths = Arc::new(
+            source
+                .files
+                .iter()
+                .filter_map(|file| Path::new(&file.path).canonicalize().ok())
+                .collect(),
+        );
+        self.html_roots = Arc::new(
+            source
+                .files
+                .iter()
+                .filter(|file| file.kind == FileKind::Html)
+                .filter_map(|file| Path::new(&file.path).canonicalize().ok())
+                .filter_map(|path| path.parent().map(Path::to_path_buf))
+                .collect(),
+        );
         if let Ok(mut sync) = self.source_sync.lock() {
             sync.last_synced.clear();
             for file in &source.files {
@@ -500,11 +520,11 @@ impl AppState {
     pub(super) fn snapshot_with_files(
         &self,
     ) -> std::result::Result<crate::state::StateSnapshot, String> {
-        let mut snapshot = self
+        let state = self
             .state
             .read()
-            .map_err(|_| "state lock poisoned while reading state".to_string())?
-            .snapshot();
+            .map_err(|_| "state lock poisoned while reading state".to_string())?;
+        let mut snapshot = state.snapshot();
         snapshot.files = self
             .source
             .read()
@@ -512,6 +532,11 @@ impl AppState {
             .files
             .iter()
             .map(crate::state::FileMeta::from)
+            .collect();
+        snapshot.file_source_versions = snapshot
+            .files
+            .iter()
+            .map(|file| (file.id.clone(), state.file_source_revision(&file.id)))
             .collect();
         snapshot.verdict_config = self.verdict_config.as_ref().clone();
         snapshot.pr_session = self
