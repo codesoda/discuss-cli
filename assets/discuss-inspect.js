@@ -2,6 +2,9 @@
   'use strict';
 
   const inspectorScript = document.currentScript;
+  const sourceVersion = Number(inspectorScript?.dataset.discussSourceVersion);
+  const versionDetail = Number.isSafeInteger(sourceVersion) && sourceVersion >= 0
+    ? { sourceVersion } : {};
   const parentOrigin = inspectorScript?.dataset.discussParentOrigin || location.origin;
   const upstreamOrigin = inspectorScript?.dataset.discussUpstreamOrigin || location.origin;
   const liveReview = parentOrigin !== location.origin;
@@ -290,7 +293,7 @@
     if (host.getAttribute('data-discuss-marker-count') !== markerCount) {
       host.setAttribute('data-discuss-marker-count', markerCount);
     }
-    post('discuss:anchors-resolved', { resolved, detached, route: liveReview ? currentRoute() : null });
+    post('discuss:anchors-resolved', { resolved, detached, route: liveReview ? currentRoute() : null, ...versionDetail });
   }
 
   function scheduleResolve() {
@@ -334,6 +337,7 @@
       rect: rectJson(rect),
       breadcrumb: breadcrumb(target),
       snippet: normalizeText(target.innerText || target.textContent).slice(0, 500),
+      ...versionDetail,
     });
   }, true);
 
@@ -385,6 +389,11 @@
       inspectOn = nextInspectOn;
       document.documentElement.style.cursor = inspectOn ? 'crosshair' : previousCursor;
       if (!inspectOn) setOutline(focusedElement);
+    } else if (message.type === 'discuss:check-anchor') {
+      post('discuss:anchor-checked', {
+        found: !!resolveAnchor(payload.anchor),
+        ...versionDetail,
+      });
     } else if (message.type === 'discuss:resolve-anchors') {
       stableAnchors.clear();
       const anchors = Array.isArray(payload.anchors) ? payload.anchors : [];
@@ -420,6 +429,6 @@
   if (document.querySelector('[src^="/"], [href^="/"]')) {
     console.warn('discuss: root-absolute prototype assets are not rewritten; use relative URLs.');
   }
-  post('discuss:ready', { route: liveReview ? currentRoute() : null });
+  post('discuss:ready', { route: liveReview ? currentRoute() : null, ...versionDetail });
   if (liveReview) announceRoute();
 })();

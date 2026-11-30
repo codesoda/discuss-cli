@@ -437,6 +437,11 @@ mod tests {
         assert!(page.contains("discuss:route-changed"));
         assert!(page.contains("discuss:external-navigation"));
         assert!(page.contains("function openHtmlThreadEditor(selection)"));
+        assert!(page.contains("function adoptFileList(files)"));
+        assert!(page.contains("case 'file.added':"));
+        assert!(page.contains("postToPrototype('discuss:check-anchor'"));
+        assert!(page.contains("function markHtmlFrameStale(fileId)"));
+        assert!(page.contains("frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')"));
         assert!(page.contains("${escapeHtml(rangeLabel)}"));
         assert!(page.contains("elementAnchor"));
         assert!(page.contains("sandbox=\"allow-scripts allow-same-origin\""));
