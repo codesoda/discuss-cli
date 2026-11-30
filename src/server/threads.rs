@@ -488,6 +488,23 @@ pub(super) async fn post_api_threads(
                 created_at,
             })
         });
+        let payload = serde_json::to_value(&thread).expect("thread serializes");
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: EventKind::ThreadCreated.to_string(),
+                payload,
+            },
+            state.review_revision() - u64::from(initial_take.is_some()),
+        );
+        if let Some(take) = &initial_take {
+            app_state.bus.publish_review(
+                BroadcastEvent {
+                    kind: "take.added".to_string(),
+                    payload: serde_json::to_value(take).expect("take serializes"),
+                },
+                state.review_revision(),
+            );
+        }
         (thread, initial_take)
     };
     app_state.record_mutation();
@@ -503,11 +520,6 @@ pub(super) async fn post_api_threads(
         }
     };
 
-    app_state.bus.publish(BroadcastEvent {
-        kind: EventKind::ThreadCreated.to_string(),
-        payload: payload.clone(),
-    });
-
     if let Err(error) = app_state.emitter.emit(&Event {
         kind: EventKind::ThreadCreated,
         at: created_at,
@@ -518,24 +530,6 @@ pub(super) async fn post_api_threads(
             "internal_error",
             format!("failed to emit thread.created event: {error}"),
         );
-    }
-
-    // The opening take mirrors `post_api_thread_takes`: SSE only, no stdout.
-    if let Some(take) = &initial_take {
-        let take_payload = match serde_json::to_value(take) {
-            Ok(payload) => payload,
-            Err(error) => {
-                return api_error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    format!("failed to serialize initial take: {error}"),
-                );
-            }
-        };
-        app_state.bus.publish(BroadcastEvent {
-            kind: "take.added".to_string(),
-            payload: take_payload,
-        });
     }
 
     Json(CreateThreadResponse {
@@ -617,12 +611,20 @@ pub(super) async fn post_api_thread_replies(
             );
         }
 
-        state.add_reply(Reply {
+        let reply = state.add_reply(Reply {
             id: app_state.next_reply_id(),
             thread_id: thread_id.clone(),
             text: request.text,
             created_at: Utc::now(),
-        })
+        });
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: EventKind::ReplyAdded.to_string(),
+                payload: serde_json::to_value(&reply).expect("reply serializes"),
+            },
+            state.review_revision(),
+        );
+        reply
     };
     app_state.record_mutation();
 
@@ -636,11 +638,6 @@ pub(super) async fn post_api_thread_replies(
             );
         }
     };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: EventKind::ReplyAdded.to_string(),
-        payload: payload.clone(),
-    });
 
     if let Err(error) = app_state.emitter.emit(&Event {
         kind: EventKind::ReplyAdded,
@@ -703,30 +700,23 @@ pub(super) async fn post_api_thread_takes(
             );
         }
 
-        state.add_take(Take {
+        let take = state.add_take(Take {
             id: app_state.next_take_id(),
             thread_id: thread_id.clone(),
             text: request.text,
             created_at: Utc::now(),
-        })
+        });
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "take.added".to_string(),
+                payload: serde_json::to_value(&take).expect("take serializes"),
+            },
+            state.review_revision(),
+        );
+        take
     };
     app_state.record_mutation();
 
-    let payload = match serde_json::to_value(&take) {
-        Ok(payload) => payload,
-        Err(error) => {
-            return api_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                format!("failed to serialize take: {error}"),
-            );
-        }
-    };
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: "take.added".to_string(),
-        payload: payload.clone(),
-    });
     super::agent_status::clear_thread_status(&app_state, &thread_id.0);
 
     Json(take).into_response()
@@ -843,25 +833,28 @@ pub(super) async fn post_api_thread_resolve(
             );
         }
 
-        state.set_resolution(
+        let resolution = state.set_resolution(
             thread_id.clone(),
             Resolution {
                 decision: request.decision,
                 resolved_at: Utc::now(),
                 resolved_by: request.resolved_by,
             },
-        )
+        );
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: EventKind::ThreadResolved.to_string(),
+                payload: serde_json::json!({"threadId": thread_id, "resolution": resolution}),
+            },
+            state.review_revision(),
+        );
+        resolution
     };
     app_state.record_mutation();
 
     let payload = serde_json::json!({
         "threadId": thread_id,
         "resolution": resolution,
-    });
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: EventKind::ThreadResolved.to_string(),
-        payload: payload.clone(),
     });
 
     if let Err(error) = app_state.emitter.emit(&Event {
@@ -908,15 +901,17 @@ pub(super) async fn post_api_thread_unresolve(
         }
 
         state.clear_resolution(&thread_id);
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: EventKind::ThreadUnresolved.to_string(),
+                payload: serde_json::json!({"threadId": thread_id}),
+            },
+            state.review_revision(),
+        );
     }
     app_state.record_mutation();
 
     let payload = serde_json::json!({ "threadId": thread_id });
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: EventKind::ThreadUnresolved.to_string(),
-        payload: payload.clone(),
-    });
 
     if let Err(error) = app_state.emitter.emit(&Event {
         kind: EventKind::ThreadUnresolved,
@@ -970,15 +965,17 @@ pub(super) async fn delete_api_thread(
         }
 
         state.soft_delete_thread(&thread_id);
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: EventKind::ThreadDeleted.to_string(),
+                payload: serde_json::json!({"threadId": thread_id}),
+            },
+            state.review_revision(),
+        );
     }
     app_state.record_mutation();
 
     let payload = serde_json::json!({ "threadId": thread_id });
-
-    app_state.bus.publish(BroadcastEvent {
-        kind: EventKind::ThreadDeleted.to_string(),
-        payload: payload.clone(),
-    });
 
     if let Err(error) = app_state.emitter.emit(&Event {
         kind: EventKind::ThreadDeleted,

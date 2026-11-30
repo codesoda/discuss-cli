@@ -19,7 +19,7 @@ use discuss::{
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
+use tokio::sync::{Barrier, oneshot};
 use tokio::time::{sleep, timeout};
 
 #[tokio::test]
@@ -163,6 +163,7 @@ async fn get_api_state_returns_empty_snapshot_json() {
                 "followup": {}
             },
             "sourceVersion": 0,
+            "reviewRevision": 0,
             "voiceNotesEnabled": false
         })
     );
@@ -517,6 +518,352 @@ async fn get_api_events_streams_published_broadcast_event() {
         .expect("server exits within timeout")
         .expect("server task should not panic")
         .expect("server shutdown should succeed");
+}
+
+#[tokio::test]
+async fn page_review_stream_revisions_match_committed_snapshots_and_agent_stream_is_unchanged() {
+    let addr = free_loopback_addr();
+    let state = State::new_shared();
+    let bus = Arc::new(EventBus::new(32));
+    let app_state = AppState::new(
+        state.clone(),
+        bus,
+        Arc::new(EventEmitter::boxed(SharedWriter(Arc::new(Mutex::new(
+            Vec::new(),
+        ))))),
+    );
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+
+    let mut page = open_get_path(addr, "/api/events?client=page").await;
+    assert_sse_headers(&read_sse_headers(&mut page).await);
+    let initial = read_sse_frame(&mut page).await;
+    assert!(initial.contains("event: stream.sync"), "{initial}");
+    assert_eq!(sse_data_json(&initial), json!({"reviewRevision": 0}));
+    let mut agent = open_get_path(addr, "/api/events").await;
+    assert_sse_headers(&read_sse_headers(&mut agent).await);
+    assert_eq!(
+        response_json(&get_path(addr, "/api/state").await)["reviewRevision"],
+        0
+    );
+
+    let actions = [
+        (
+            "thread.created",
+            "POST",
+            "/api/threads",
+            r#"{"anchorStart":2,"anchorEnd":2,"snippet":"line","text":"question"}"#,
+        ),
+        (
+            "reply.added",
+            "POST",
+            "/api/threads/u-1/replies",
+            r#"{"text":"answer"}"#,
+        ),
+        (
+            "take.added",
+            "POST",
+            "/api/threads/u-1/takes",
+            r#"{"text":"agent take"}"#,
+        ),
+        (
+            "thread.resolved",
+            "POST",
+            "/api/threads/u-1/resolve",
+            r#"{"decision":"accepted"}"#,
+        ),
+        (
+            "thread.unresolved",
+            "POST",
+            "/api/threads/u-1/unresolve",
+            "",
+        ),
+        (
+            "draft.updated",
+            "POST",
+            "/api/drafts/new-thread",
+            r#"{"anchorStart":4,"anchorEnd":4,"text":"draft"}"#,
+        ),
+        (
+            "draft.cleared",
+            "DELETE",
+            "/api/drafts/new-thread",
+            r#"{"anchorStart":4,"anchorEnd":4}"#,
+        ),
+        (
+            "draft.updated",
+            "POST",
+            "/api/drafts/followup",
+            r#"{"threadId":"u-1","text":"draft reply"}"#,
+        ),
+        (
+            "draft.cleared",
+            "DELETE",
+            "/api/drafts/followup",
+            r#"{"threadId":"u-1"}"#,
+        ),
+        ("thread.deleted", "DELETE", "/api/threads/u-1", ""),
+    ];
+    for (index, (kind, method, path, body)) in actions.into_iter().enumerate() {
+        let response = match (method, body.is_empty()) {
+            ("POST", true) => post_path_no_body(addr, path).await,
+            ("POST", false) => post_json_path(addr, path, body).await,
+            ("DELETE", true) => delete_path(addr, path).await,
+            ("DELETE", false) => delete_json_path(addr, path, body).await,
+            _ => unreachable!(),
+        };
+        assert!(response.starts_with("HTTP/1.1 200"), "{path}: {response}");
+        let revision = (index + 1) as u64;
+        let snapshot = response_json(&get_path(addr, "/api/state").await);
+        assert_eq!(snapshot["reviewRevision"], revision, "{path}");
+        let mut served_state = snapshot.clone();
+        served_state
+            .as_object_mut()
+            .expect("snapshot object")
+            .remove("voiceNotesEnabled");
+        assert_eq!(
+            serde_json::to_value(state.read().expect("state lock").snapshot())
+                .expect("snapshot JSON"),
+            served_state,
+            "snapshot must capture its revision with committed review data"
+        );
+
+        let page_event = read_sse_frame(&mut page).await;
+        assert!(
+            page_event.contains(&format!("event: {kind}")),
+            "{page_event}"
+        );
+        let page_payload = sse_data_json(&page_event);
+        assert_eq!(page_payload["reviewRevision"], revision, "{page_event}");
+        let agent_event = read_sse_frame(&mut agent).await;
+        assert!(
+            agent_event.contains(&format!("event: {kind}")),
+            "{agent_event}"
+        );
+        let mut expected_agent_payload = page_payload;
+        expected_agent_payload
+            .as_object_mut()
+            .expect("object payload")
+            .remove("reviewRevision");
+        assert_eq!(sse_data_json(&agent_event), expected_agent_payload);
+    }
+
+    let invalid = post_json_path(addr, "/api/threads", r#"{"text":"missing anchor"}"#).await;
+    assert!(invalid.starts_with("HTTP/1.1 400"));
+    assert_eq!(
+        response_json(&get_path(addr, "/api/state").await)["reviewRevision"],
+        10
+    );
+
+    // Agent thread creation commits both the thread and its opening take.
+    let created = post_json_path(
+        addr,
+        "/api/threads",
+        r#"{"anchorStart":3,"anchorEnd":3,"snippet":"line","text":"opening take","kind":"agent"}"#,
+    )
+    .await;
+    assert!(created.starts_with("HTTP/1.1 200"));
+    for (revision, kind) in [(11, "thread.created"), (12, "take.added")] {
+        let event = read_sse_frame(&mut page).await;
+        assert!(event.contains(&format!("event: {kind}")), "{event}");
+        assert_eq!(sse_data_json(&event)["reviewRevision"], revision);
+        let agent_event = read_sse_frame(&mut agent).await;
+        assert!(
+            agent_event.contains(&format!("event: {kind}")),
+            "{agent_event}"
+        );
+        assert!(sse_data_json(&agent_event).get("reviewRevision").is_none());
+    }
+    let snapshot = response_json(&get_path(addr, "/api/state").await);
+    assert_eq!(snapshot["reviewRevision"], 12);
+    assert_eq!(
+        snapshot["takes"]["a-1"]
+            .as_array()
+            .expect("opening take")
+            .len(),
+        1
+    );
+    let page_html = get_root(addr).await;
+    assert!(
+        initial_state_script(response_body(&page_html)).contains("\"reviewRevision\":12"),
+        "page seed must have the same revision"
+    );
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits")
+        .expect("server task")
+        .expect("server result");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn page_stream_reports_forced_broadcast_lag_with_authoritative_revision() {
+    let addr = free_loopback_addr();
+    let state = State::new_shared();
+    let bus = Arc::new(EventBus::new(2));
+    let app_state = AppState::new(
+        state.clone(),
+        bus.clone(),
+        Arc::new(EventEmitter::boxed(SharedWriter(Arc::new(Mutex::new(
+            Vec::new(),
+        ))))),
+    );
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+    let mut page = open_get_path(addr, "/api/events?client=page").await;
+    assert_sse_headers(&read_sse_headers(&mut page).await);
+    assert_eq!(
+        sse_data_json(&read_sse_frame(&mut page).await)["reviewRevision"],
+        0
+    );
+
+    // No await between commits: the single-threaded SSE receiver cannot drain capacity two.
+    for index in 0..5 {
+        let mut guard = state.write().expect("state lock");
+        guard.add_thread(thread(&format!("u-lag-{index}"), index + 1));
+        bus.publish_review(
+            BroadcastEvent {
+                kind: "thread.created".to_string(),
+                payload: json!({"id": format!("u-lag-{index}")}),
+            },
+            guard.review_revision(),
+        );
+    }
+    let snapshot = response_json(&get_path(addr, "/api/state").await);
+    assert_eq!(snapshot["reviewRevision"], 5);
+    assert_eq!(snapshot["threads"].as_array().expect("threads").len(), 5);
+    let sync = read_sse_frame(&mut page).await;
+    assert!(sync.contains("event: stream.sync"), "{sync}");
+    assert_eq!(
+        sse_data_json(&sync)["reviewRevision"],
+        snapshot["reviewRevision"]
+    );
+    for revision in [4, 5] {
+        let retained = read_sse_frame(&mut page).await;
+        assert!(retained.contains("event: thread.created"), "{retained}");
+        assert_eq!(sse_data_json(&retained)["reviewRevision"], revision);
+    }
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits")
+        .expect("server task")
+        .expect("server result");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_resolution_and_draft_events_follow_commit_order() {
+    let addr = free_loopback_addr();
+    let state = State::new_shared();
+    state
+        .write()
+        .expect("state lock")
+        .add_thread(thread("u-order", 2));
+    let app_state = AppState::new(
+        state,
+        Arc::new(EventBus::new(32)),
+        Arc::new(EventEmitter::boxed(SharedWriter(Arc::new(Mutex::new(
+            Vec::new(),
+        ))))),
+    );
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+    let mut page = open_get_path(addr, "/api/events?client=page").await;
+    assert_sse_headers(&read_sse_headers(&mut page).await);
+    assert_eq!(
+        sse_data_json(&read_sse_frame(&mut page).await)["reviewRevision"],
+        1
+    );
+
+    let barrier = Arc::new(Barrier::new(5));
+    let mut requests = Vec::new();
+    for (path, body, method) in [
+        (
+            "/api/threads/u-order/resolve",
+            r#"{"decision":"accepted"}"#,
+            "POST",
+        ),
+        ("/api/threads/u-order/unresolve", "", "POST"),
+        (
+            "/api/drafts/followup",
+            r#"{"threadId":"u-order","text":"pending"}"#,
+            "POST",
+        ),
+        (
+            "/api/drafts/followup",
+            r#"{"threadId":"u-order"}"#,
+            "DELETE",
+        ),
+    ] {
+        let gate = barrier.clone();
+        requests.push(tokio::spawn(async move {
+            gate.wait().await;
+            let response = match (method, body.is_empty()) {
+                ("POST", true) => post_path_no_body(addr, path).await,
+                ("POST", false) => post_json_path(addr, path, body).await,
+                ("DELETE", _) => delete_json_path(addr, path, body).await,
+                _ => unreachable!(),
+            };
+            assert!(response.starts_with("HTTP/1.1 200"), "{path}: {response}");
+        }));
+    }
+    barrier.wait().await;
+    for request in requests {
+        request.await.expect("mutation task");
+    }
+
+    let mut resolved = false;
+    let mut draft_text = None;
+    for revision in 2..=5 {
+        let event = read_sse_frame(&mut page).await;
+        let payload = sse_data_json(&event);
+        assert_eq!(
+            payload["reviewRevision"], revision,
+            "publication must follow commits: {event}"
+        );
+        if event.contains("event: thread.resolved") {
+            resolved = true;
+        } else if event.contains("event: thread.unresolved") {
+            resolved = false;
+        } else if event.contains("event: draft.updated") {
+            draft_text = Some(payload["text"].as_str().expect("draft text").to_string());
+        } else if event.contains("event: draft.cleared") {
+            draft_text = None;
+        } else {
+            panic!("unexpected event: {event}");
+        }
+    }
+    let snapshot = response_json(&get_path(addr, "/api/state").await);
+    assert_eq!(snapshot["reviewRevision"], 5);
+    assert_eq!(
+        !snapshot["resolutions"]
+            .as_object()
+            .expect("resolutions")
+            .is_empty(),
+        resolved
+    );
+    assert_eq!(
+        snapshot["drafts"]["followup"]["u-order"]["text"].as_str(),
+        draft_text.as_deref()
+    );
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits")
+        .expect("server task")
+        .expect("server result");
 }
 
 #[tokio::test]
@@ -6231,6 +6578,35 @@ async fn read_until(stream: &mut TcpStream, needle: &str) -> String {
     }
 
     String::from_utf8(response).expect("response should be utf-8")
+}
+
+// Read precisely through the separator so the first SSE frame cannot be consumed with headers,
+// and adjacent frames remain available for ordered assertions.
+async fn read_sse_until(stream: &mut TcpStream, separator: &[u8]) -> String {
+    timeout(Duration::from_secs(2), async {
+        let mut bytes = Vec::new();
+        loop {
+            let mut byte = [0];
+            stream
+                .read_exact(&mut byte)
+                .await
+                .expect("SSE stream remains open");
+            bytes.push(byte[0]);
+            if bytes.ends_with(separator) {
+                return String::from_utf8(bytes).expect("SSE UTF-8");
+            }
+        }
+    })
+    .await
+    .expect("SSE frame before timeout")
+}
+
+async fn read_sse_headers(stream: &mut TcpStream) -> String {
+    read_sse_until(stream, b"\r\n\r\n").await
+}
+
+async fn read_sse_frame(stream: &mut TcpStream) -> String {
+    read_sse_until(stream, b"\n\n").await
 }
 
 async fn assert_no_sse_event(stream: &mut TcpStream) {

@@ -237,6 +237,7 @@ test('failed optimistic resolve restores the indicator and original lease', asyn
     clearMutationError() {}, clearFollowupDraft() {}, syncClearVisibility() {},
     renderResolution(thread, id) { h.sandbox.renderFollowups(thread, id); },
     renderMetaStatus() {}, reposition() {}, showMutationError() {},
+    beginReviewMutation() {}, endReviewMutation() {}, requestReviewReconcile() {},
     threadApiPath: () => '/resolve', apiJson: async () => { throw Error('offline'); },
     console: { error() {} },
   });

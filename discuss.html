@@ -2730,6 +2730,7 @@
       resolutions: {},
       drafts: { newThread: {}, followup: {} },
       sourceVersion: 0,
+      reviewRevision: 0,
       files: [],
       verdictConfig: null,
       prSession: null,
@@ -2749,6 +2750,8 @@
     state.drafts = normalizeDrafts(raw.drafts);
     const sourceVersion = parseInt(raw.sourceVersion, 10);
     state.sourceVersion = Number.isFinite(sourceVersion) && sourceVersion >= 0 ? sourceVersion : 0;
+    const reviewRevision = Number(raw.reviewRevision);
+    state.reviewRevision = Number.isSafeInteger(reviewRevision) && reviewRevision >= 0 ? reviewRevision : 0;
     state.files = normalizeFilesList(raw.files);
     state.verdictConfig = normalizeVerdictConfig(raw.verdictConfig);
     state.prSession = normalizePrSession(raw.prSession);
@@ -2981,6 +2984,7 @@
   async function hydrateState() {
     if (stateSeed) {
       currentState = normalizeState(stateSeed);
+      appliedReviewRev = currentState.reviewRevision;
       syncPrepopulatedFromState(currentState);
       return;
     }
@@ -2988,6 +2992,7 @@
       const response = await fetch('/api/state', { headers: { Accept: 'application/json' } });
       if (!response.ok) throw new Error(`GET /api/state returned ${response.status}`);
       currentState = normalizeState(await response.json());
+      appliedReviewRev = currentState.reviewRevision;
       syncPrepopulatedFromState(currentState);
     } catch (error) {
       console.error('Failed to hydrate discussion state:', error);
@@ -3050,6 +3055,7 @@
 
   // ---------- Server-sent events ----------
   const SSE_EVENT_KINDS = [
+    'stream.sync',
     'thread.created',
     'thread.deleted',
     'thread.activity',
@@ -3079,6 +3085,224 @@
   let eventReconnectTimer = null;
   let prImportReloaded = false;
   let prReconcileInFlight = false;
+  const REVIEW_EVENT_KINDS = new Set([
+    'thread.created', 'thread.deleted', 'thread.resolved', 'thread.unresolved',
+    'reply.added', 'take.added', 'draft.updated', 'draft.cleared',
+  ]);
+  let appliedReviewRev = 0;
+  let reviewSyncGeneration = 0;
+  let reviewSyncWanted = false;
+  let reviewSyncWatermark = 0;
+  let reviewFetchInFlight = false;
+  let reviewMutationCount = 0;
+  let reviewMutationGeneration = 0;
+  const bufferedReviewEvents = [];
+  const dirtyDraftKeys = new Set();
+  // Values sent for each dirty key, in send order, whose SSE echo is still due.
+  const pendingDraftEchoes = new Map();
+  const suppressedDraftKeys = new Set();
+
+  function beginReviewMutation() {
+    reviewMutationCount++;
+    reviewMutationGeneration++;
+  }
+  function endReviewMutation() {
+    reviewMutationCount--;
+    if (reviewMutationCount === 0) startReviewReconcile();
+  }
+  function requestReviewReconcile() {
+    reviewSyncGeneration++;
+    reviewSyncWanted = true;
+    startReviewReconcile();
+  }
+  function flushReviewEvents() {
+    bufferedReviewEvents.splice(0).forEach(([kind, payload]) => applyRevisionedReviewEvent(kind, payload));
+  }
+  function applyRevisionedReviewEvent(kind, payload) {
+    const revision = Number(payload.reviewRevision);
+    if (!Number.isSafeInteger(revision) || revision < 0) {
+      applyServerEvent(kind, payload);
+      return;
+    }
+    if (revision <= appliedReviewRev) return;
+    applyServerEvent(kind, payload);
+    appliedReviewRev = revision;
+    loadState().reviewRevision = revision;
+  }
+  function receiveReviewEvent(kind, payload) {
+    if (reviewFetchInFlight) bufferedReviewEvents.push([kind, payload]);
+    else applyRevisionedReviewEvent(kind, payload);
+  }
+  function adoptReviewSnapshot(snapshot) {
+    const local = loadState();
+    const next = cloneState(local);
+    const preserveAnchors = threads => {
+      const known = new Map(threads.map(thread => [String(thread.id), thread]));
+      return snapshot.threads.map(thread => {
+        const old = known.get(String(thread.id));
+        return old ? { ...thread, anchorStart: old.anchorStart, anchorEnd: old.anchorEnd,
+          orphaned: old.orphaned, lineRange: old.lineRange, elementAnchor: old.elementAnchor } : thread;
+      });
+    };
+    next.threads = preserveAnchors(local.threads);
+    const knownUsers = new Map(local.userThreads.map(thread => [String(thread.id), thread]));
+    next.userThreads = snapshot.userThreads.map(thread => {
+      const old = knownUsers.get(String(thread.id));
+      return old ? { ...thread, anchorStart: old.anchorStart, anchorEnd: old.anchorEnd,
+        orphaned: old.orphaned, lineRange: old.lineRange, elementAnchor: old.elementAnchor } : thread;
+    });
+    next.replies = snapshot.replies;
+    next.takes = snapshot.takes;
+    next.followups = snapshot.followups;
+    next.resolutions = snapshot.resolutions;
+    next.drafts = snapshot.drafts;
+    // Server and local draft timestamps differ. Same text is not a change.
+    ['newThread', 'followup'].forEach(scope => {
+      Object.entries(next.drafts[scope] || {}).forEach(([id, draft]) => {
+        const old = local.drafts[scope]?.[id];
+        if (old && old.text === draft?.text) next.drafts[scope][id] = old;
+      });
+    });
+    for (const key of dirtyDraftKeys) {
+      const separator = key.indexOf(':');
+      const scope = key.slice(0, separator);
+      const id = key.slice(separator + 1);
+      const target = scope === 'newThread' ? next.drafts.newThread : next.drafts.followup;
+      const original = scope === 'newThread' ? local.drafts.newThread : local.drafts.followup;
+      // Keeping a dirty local draft over a different server value hides that
+      // value. Re-read once this key's writes finish.
+      if ((target[id]?.text ?? null) !== (original[id]?.text ?? null)) suppressedDraftKeys.add(key);
+      if (Object.prototype.hasOwnProperty.call(original, id)) target[id] = original[id];
+      else delete target[id];
+    }
+    const editor = newThreadEditor;
+    const editorInput = editor?.querySelector('textarea');
+    const editorText = editorInput?.value;
+    const editorFocused = document.activeElement === editorInput;
+    const editorSelection = editorFocused ? [editorInput.selectionStart, editorInput.selectionEnd] : null;
+    let restoredEditorText = editorText;
+    if (editor && activeNewThreadDraft) {
+      const key = newThreadDraftKey(activeNewThreadDraft.anchorStart, activeNewThreadDraft.anchorEnd);
+      const existing = local.drafts.newThread[key];
+      if (dirtyDraftKeys.has(`newThread:${key}`) || editorText !== (existing?.text || '')) {
+        if (editorText !== (next.drafts.newThread[key]?.text || '')) {
+          if (existing) next.drafts.newThread[key] = { ...existing, text: editorText };
+          else delete next.drafts.newThread[key];
+        }
+      } else {
+        restoredEditorText = next.drafts.newThread[key]?.text || '';
+      }
+    }
+    const textareas = Array.from(document.querySelectorAll('.thread .followup textarea'));
+    const inputStash = textareas.map(ta => ({
+      id: ta.closest('.thread')?.dataset.threadId, value: ta.value,
+      focused: document.activeElement === ta,
+      start: ta.selectionStart, end: ta.selectionEnd,
+    })).filter(item => item.id);
+    const preservedInputs = inputStash.filter(({ id, value }) =>
+      dirtyDraftKeys.has(`followup:${id}`) || value !== (local.drafts.followup[id]?.text || ''));
+    preservedInputs.forEach(({ id, value }) => {
+      if (value !== (next.drafts.followup[id]?.text || '')) {
+        const existing = local.drafts.followup[id];
+        if (existing) next.drafts.followup[id] = { ...existing, text: value };
+        else delete next.drafts.followup[id];
+      }
+    });
+    const fields = ['threads', 'userThreads', 'replies', 'takes', 'followups', 'resolutions', 'drafts'];
+    const changed = fields.some(field => JSON.stringify(next[field]) !== JSON.stringify(local[field]));
+    if (!changed) return;
+    // Takes adopted here skip applyTakeAddedEvent, so repeat its side effects.
+    const knownTakeIds = new Set(Object.values(local.takes || {})
+      .flatMap(items => Array.isArray(items) ? items : [])
+      .map(take => String(take?.id)));
+    const newTakes = Object.entries(next.takes || {}).flatMap(([threadId, items]) =>
+      (Array.isArray(items) ? items : [])
+        .filter(take => take && take.text && !knownTakeIds.has(String(take.id)))
+        .map(take => ({ threadId: String(take.threadId || threadId), text: take.text })));
+    // Retry callbacks close over their original thread and textarea. Retain
+    // those DOM nodes rather than moving the error box to a new, unwired thread.
+    const errorThreads = Array.from(threadsHost.querySelectorAll('.thread'))
+      .filter(thread => thread.querySelector('.mutation-error'));
+    setCurrentState(next);
+    if (editor && editor.parentNode === threadsHost && !editor.classList.contains('html-thread-editor')) editor.remove();
+    refreshAllThreadsFromState();
+    errorThreads.forEach(thread => {
+      const replacement = Array.from(threadsHost.querySelectorAll('.thread'))
+        .find(item => item.dataset.threadId === thread.dataset.threadId);
+      if (!replacement) return;
+      replacement.replaceWith(thread);
+      renderFollowups(thread, thread.dataset.threadId);
+      const banner = thread.querySelector('.resolution-banner');
+      const bannerError = banner?.querySelector('.mutation-error');
+      bannerError?.remove();
+      renderResolution(thread, thread.dataset.threadId);
+      if (bannerError) banner.appendChild(bannerError);
+      if (thread.querySelector('.followup .mutation-error')) {
+        thread.querySelector('.followup')?.classList.remove('hidden');
+      }
+    });
+    if (editor && !editor.isConnected) threadsHost.appendChild(editor);
+    inputStash.forEach(({ id, value, focused, start, end }) => {
+      const ta = Array.from(document.querySelectorAll('.thread .followup textarea'))
+        .find(item => item.closest('.thread')?.dataset.threadId === id);
+      if (!ta) return;
+      if (preservedInputs.some(item => item.id === id)) ta.value = value;
+      const clear = ta.closest('.followup')?.querySelector('.clear');
+      clear?.classList.toggle('hidden', !ta.value.length);
+      if (focused) {
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(Math.min(start, ta.value.length), Math.min(end, ta.value.length));
+      }
+    });
+    newTakes.forEach(({ threadId, text }) => {
+      clearThreadActivity(threadId);
+      const threadEl = Array.from(document.querySelectorAll('.thread'))
+        .find(item => item.dataset.threadId === threadId);
+      if (threadEl && !threadEl.classList.contains('open')) showTakeToast(threadId, text);
+    });
+    if (editor && editorText != null) {
+      const ta = editor.querySelector('textarea');
+      if (ta) {
+        ta.value = restoredEditorText;
+        if (editorFocused) {
+          ta.focus({ preventScroll: true });
+          ta.setSelectionRange(...editorSelection);
+        }
+      }
+    }
+  }
+  async function startReviewReconcile() {
+    if (!reviewSyncWanted || reviewFetchInFlight || reviewMutationCount || reviewComplete) return;
+    reviewSyncWanted = false;
+    reviewFetchInFlight = true;
+    const generation = reviewSyncGeneration;
+    const mutationGeneration = reviewMutationGeneration;
+    let failed = false;
+    try {
+      const response = await fetch('/api/state', { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(`GET /api/state returned ${response.status}`);
+      const snapshot = normalizeState(await response.json());
+      if (generation !== reviewSyncGeneration || mutationGeneration !== reviewMutationGeneration
+          || reviewMutationCount || snapshot.reviewRevision < appliedReviewRev) {
+        reviewSyncWanted = true;
+      } else {
+        adoptReviewSnapshot(snapshot);
+        appliedReviewRev = snapshot.reviewRevision;
+        loadState().reviewRevision = appliedReviewRev;
+        if (reviewSyncWatermark > appliedReviewRev) reviewSyncWanted = true;
+      }
+    } catch (error) {
+      console.warn('Failed to reconcile review state:', error);
+      failed = true;
+      reviewSyncWanted = true;
+      setTimeout(startReviewReconcile, SSE_RECONNECT_DELAY_MS);
+    } finally {
+      reviewFetchInFlight = false;
+      flushReviewEvents();
+      // A newer sync, a mutation during the fetch, or an older snapshot needs another read.
+      if (!failed && reviewSyncWanted && reviewMutationCount === 0) startReviewReconcile();
+    }
+  }
 
   async function reconcilePrSessionFromServer() {
     const localSession = loadState().prSession;
@@ -3134,7 +3358,12 @@
     SSE_EVENT_KINDS.forEach(kind => {
       source.addEventListener(kind, (event) => {
         const payload = parseEventPayload(kind, event);
-        if (payload) applyServerEvent(kind, payload);
+        if (!payload || eventSource !== source) return;
+        if (kind === 'stream.sync') {
+          reviewSyncWatermark = Math.max(reviewSyncWatermark, Number(payload.reviewRevision) || 0);
+          requestReviewReconcile();
+        } else if (REVIEW_EVENT_KINDS.has(kind)) receiveReviewEvent(kind, payload);
+        else applyServerEvent(kind, payload);
       });
     });
     source.onerror = () => {
@@ -4015,6 +4244,7 @@
   }
 
   function applyDraftUpdatedEvent(payload) {
+    if (isDirtyDraftEvent(payload, false)) return;
     const state = cloneState(loadState());
     if (payload.scope === 'newThread') {
       const anchorStart = parseInt(payload.anchorStart, 10);
@@ -4046,7 +4276,26 @@
     scheduleReposition();
   }
 
+  // A dirty key ignores draft events until its writes finish. An ignored event
+  // that is not an echo of our own write marks the key for a later re-read.
+  function isDirtyDraftEvent(payload, cleared) {
+    let key = null;
+    if (payload.scope === 'followup') key = `followup:${payload.threadId}`;
+    if (payload.scope === 'newThread') {
+      const fileId = payload.fileId ? String(payload.fileId) : DEFAULT_FILE_ID;
+      key = `newThread:${newThreadDraftKey(payload.anchorStart, payload.anchorEnd, fileId)}`;
+    }
+    if (!key || !dirtyDraftKeys.has(key)) return false;
+    const value = cleared ? null : String(payload.text ?? '');
+    // Per-key writes are serialized, so our echoes arrive in send order.
+    const echoes = pendingDraftEchoes.get(key);
+    if (echoes?.[0]?.value === value) echoes.shift();
+    else suppressedDraftKeys.add(key);
+    return true;
+  }
+
   function applyDraftClearedEvent(payload) {
+    if (isDirtyDraftEvent(payload, true)) return;
     const state = cloneState(loadState());
     if (payload.scope === 'newThread') {
       const anchorStart = parseInt(payload.anchorStart, 10);
@@ -4132,7 +4381,19 @@
     container.appendChild(box);
     scheduleReposition();
   }
-  function showDraftMutationError(container, message, action) {
+  // Reconciliation can re-render threads while a draft write is in flight.
+  // Report a follow-up draft failure on the thread's live follow-up box.
+  function liveDraftErrorContainer(container) {
+    if (!container || container.isConnected || !container.classList.contains('followup')) return container;
+    const threadId = container.closest('.thread')?.dataset.threadId;
+    const live = Array.from(threadsHost.querySelectorAll('.thread'))
+      .find(thread => thread.dataset.threadId === threadId)?.querySelector('.followup');
+    if (!live) return container;
+    live.classList.remove('hidden');
+    return live;
+  }
+  function showDraftMutationError(staleContainer, message, action) {
+    const container = liveDraftErrorContainer(staleContainer);
     showMutationError(container, message, () => {
       Promise.resolve().then(action).catch(error => {
         console.error('Failed to retry draft mutation:', error);
@@ -4177,15 +4438,36 @@
     }
   }
   const draftRequestQueues = new Map();
-  function queueDraftRequest(key, action) {
+  function queueDraftRequest(key, text, action) {
+    dirtyDraftKeys.add(key);
     const previous = draftRequestQueues.get(key) || Promise.resolve();
     const run = previous.catch(() => {}).then(() => {
       if (reviewComplete) return null;
-      return action();
+      const echo = { value: text && text.trim() ? text : null };
+      if (!pendingDraftEchoes.has(key)) pendingDraftEchoes.set(key, []);
+      pendingDraftEchoes.get(key).push(echo);
+      return action().catch(error => {
+        // A failed write may still have committed. Do not trust its echo slot,
+        // and re-read once a later write for this key succeeds.
+        const echoes = pendingDraftEchoes.get(key);
+        if (echoes?.includes(echo)) echoes.splice(echoes.indexOf(echo), 1);
+        suppressedDraftKeys.add(key);
+        throw error;
+      });
     });
     draftRequestQueues.set(key, run);
     run.finally(() => {
-      if (draftRequestQueues.get(key) === run) draftRequestQueues.delete(key);
+      if (draftRequestQueues.get(key) !== run) return;
+      draftRequestQueues.delete(key);
+      if (reviewComplete) return;
+      // A failed write remains dirty until an explicit retry succeeds.
+      run.then(() => {
+        dirtyDraftKeys.delete(key);
+        pendingDraftEchoes.delete(key);
+        // A remote draft change was ignored while this key was dirty. Re-read
+        // even if its revision was already applied to the stream.
+        if (suppressedDraftKeys.delete(key)) requestReviewReconcile();
+      }, () => {});
     }).catch(() => {});
     return run;
   }
@@ -4194,7 +4476,8 @@
     const anchorEnd = parseInt(endIdx, 10);
     if (!Number.isFinite(anchorStart) || !Number.isFinite(anchorEnd)) return Promise.resolve();
     const fileId = requestedFileId || activeFileId;
-    return queueDraftRequest(`newThread:${fileId}|${anchorStart}-${anchorEnd}`, () => {
+    const key = `newThread:${fileId}|${anchorStart}-${anchorEnd}`;
+    return queueDraftRequest(key, text, () => {
       if (text && text.trim()) {
         return apiJson('/api/drafts/new-thread', { body: { fileId, anchorStart, anchorEnd, text } });
       }
@@ -4202,7 +4485,8 @@
     });
   }
   function persistFollowupDraft(threadId, text) {
-    return queueDraftRequest(`followup:${threadId}`, () => {
+    const key = `followup:${threadId}`;
+    return queueDraftRequest(key, text, () => {
       if (text && text.trim()) {
         return apiJson('/api/drafts/followup', { body: { threadId, text } });
       }
@@ -5708,6 +5992,7 @@
       const text = ta.value.trim();
       if (!text) return;
       clearMutationError(followup);
+      beginReviewMutation();
       const previousState = cloneState(loadState());
       const s = cloneState(previousState);
       const addedAt = new Date().toISOString();
@@ -5757,11 +6042,15 @@
         renderMarkers();
         reposition();
         showMutationError(followup, "couldn't save — retry?", save);
+        requestReviewReconcile();
+      } finally {
+        endReviewMutation();
       }
     }
     async function resolve() {
       const decision = ta.value.trim(); // optional; blank = resolved without reason
       clearMutationError(followup);
+      beginReviewMutation();
       const previousState = cloneState(loadState());
       const s = cloneState(previousState);
       s.resolutions[threadId] = {
@@ -5813,6 +6102,9 @@
         renderMetaStatus();
         reposition();
         showMutationError(followup, "couldn't resolve — retry?", resolve);
+        requestReviewReconcile();
+      } finally {
+        endReviewMutation();
       }
     }
     saveBtn.addEventListener('click', save);
@@ -5875,6 +6167,7 @@
       threadEl.classList.add('resolved');
       async function unresolve() {
         clearMutationError(banner);
+        beginReviewMutation();
         const previousState = cloneState(loadState());
         const st = cloneState(previousState);
         delete st.resolutions[threadId];
@@ -5897,6 +6190,9 @@
             "couldn't reopen — retry?",
             unresolve
           );
+          requestReviewReconcile();
+        } finally {
+          endReviewMutation();
         }
       }
       banner.querySelector('.unresolve').addEventListener('click', (e) => {
@@ -5928,6 +6224,7 @@
   }
   async function deleteUserThread(threadEl, threadId) {
     clearMutationError(threadEl);
+    beginReviewMutation();
     const previousState = cloneState(loadState());
     const nextState = cloneState(previousState);
     nextState.userThreads = nextState.userThreads.filter(t => t.id !== threadId);
@@ -5956,6 +6253,9 @@
         if (current) deleteUserThread(current, threadId);
       });
       scheduleReposition();
+      requestReviewReconcile();
+    } finally {
+      endReviewMutation();
     }
   }
 
@@ -6888,6 +7188,7 @@
       const text = textarea.value.trim();
       if (!text) { closeNewThreadEditor(); return; }
       clearMutationError(editor);
+      beginReviewMutation();
       const previousState = cloneState(loadState());
       const state = cloneState(previousState);
       const id = 'pending-' + Date.now() + Math.random().toString(36).slice(2, 6);
@@ -6971,6 +7272,9 @@
           newThreadEditor?.querySelector('.save')?.click();
         });
         scheduleReposition();
+        requestReviewReconcile();
+      } finally {
+        endReviewMutation();
       }
     }
 
@@ -7088,6 +7392,7 @@
       const text = ta.value.trim();
       if (!text) { closeNewThreadEditor(); return; }
       clearMutationError(editor);
+      beginReviewMutation();
       const previousState = cloneState(loadState());
       const s = cloneState(previousState);
       const id = 'pending-' + Date.now() + Math.random().toString(36).slice(2, 6);
@@ -7191,6 +7496,9 @@
           newThreadEditor?.querySelector('.save')?.click();
         });
         scheduleReposition();
+        requestReviewReconcile();
+      } finally {
+        endReviewMutation();
       }
     }
     editor.querySelector('.save').addEventListener('click', save);
@@ -7274,6 +7582,7 @@
       const text = textarea.value.trim();
       if (!text) { closeNewThreadEditor(); return; }
       clearMutationError(editor);
+      beginReviewMutation();
       const previousState = cloneState(loadState());
       const state = cloneState(previousState);
       const id = 'pending-' + Date.now() + Math.random().toString(36).slice(2, 6);
@@ -7344,6 +7653,9 @@
           showMutationError(newThreadEditor, "couldn't save — retry?", () =>
             newThreadEditor?.querySelector('.save')?.click());
         }
+        requestReviewReconcile();
+      } finally {
+        endReviewMutation();
       }
     }
 

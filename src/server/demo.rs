@@ -417,7 +417,7 @@ fn responder_trigger(event: &BroadcastEvent) -> Option<(String, ThreadId)> {
 /// Adds the canned take, re-validating under the write lock so a resolve,
 /// delete, or shutdown that raced the delay wins and suppresses the response.
 fn respond_to_thread(app_state: &AppState, seeded: &[ThreadId], thread_id: &ThreadId) {
-    let take = {
+    {
         let Ok(mut state) = app_state.state.write() else {
             return;
         };
@@ -453,22 +453,21 @@ fn respond_to_thread(app_state: &AppState, seeded: &[ThreadId], thread_id: &Thre
             .filter(|take| take.text.starts_with(DEMO_AGENT_PREFIX))
             .count();
         let text = canned_response(seed_index(seeded, thread_id), kind, demo_take_count);
-        state.add_take(Take {
+        let take = state.add_take(Take {
             id: app_state.next_take_id(),
             thread_id: thread_id.clone(),
             text,
             created_at: Utc::now(),
-        })
-    };
+        });
+        app_state.bus.publish_review(
+            BroadcastEvent {
+                kind: "take.added".to_string(),
+                payload: serde_json::to_value(&take).expect("take serializes"),
+            },
+            state.review_revision(),
+        );
+    }
     app_state.record_mutation();
-
-    let Ok(payload) = serde_json::to_value(&take) else {
-        return;
-    };
-    app_state.bus.publish(BroadcastEvent {
-        kind: "take.added".to_string(),
-        payload,
-    });
 }
 
 /// Position of `thread_id` in the seeded thread list, i.e. its index into
