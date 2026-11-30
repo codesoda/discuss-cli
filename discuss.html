@@ -7737,14 +7737,17 @@
     if (existingDraft && existingDraft.text) textarea.value = existingDraft.text;
     if (carriedFrom) {
       textarea.value = carriedText;
-      setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).catch(error =>
-        showDraftMutationError(editor, "couldn't save draft — retry?", () =>
-          setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId)));
-      // The text moved; do not leave a second copy on the old element.
-      if (Number.isFinite(carriedFrom.anchor) && (carriedFrom.anchor !== draftAnchor || carriedFrom.fileId !== fileId)) {
+      // The text moved; drop the old element's copy only once the new one is
+      // saved, so a failed write never leaves the server with no copy.
+      const clearOrigin = () => {
+        if (!Number.isFinite(carriedFrom.anchor)
+          || (carriedFrom.anchor === draftAnchor && carriedFrom.fileId === fileId)) return;
         setNewThreadDraft(carriedFrom.anchor, carriedFrom.anchor, '', carriedFrom.fileId || fileId)
           .catch(error => console.error('Failed to clear moved element-thread draft:', error));
-      }
+      };
+      setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).then(clearOrigin, () =>
+        showDraftMutationError(editor, "couldn't save draft — retry?", () =>
+          setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).then(clearOrigin)));
     }
     const selectedVersion = Number(selection.sourceVersion);
     const knownVersion = appliedSourceVersions.get(fileId) || 0;
