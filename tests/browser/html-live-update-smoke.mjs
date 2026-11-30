@@ -156,8 +156,27 @@ try {
   await waitForState(s => s.threads[0] && !s.threads[0].orphaned, 'server reattachment');
   console.log('PASS rapid updates, wrapper identity, detach and reattach');
 
+  // An ordinary click on another element must not move unsent text.
+  await first.click(await first.framePoint('h1'));
+  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'heading editor');
+  await first.evaluate(`(() => {
+    const input = document.querySelector('.html-thread-editor textarea');
+    input.value = 'Heading only';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
   await first.click(await first.framePoint('[data-test="buy-team"]'));
-  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'second editor');
+  await first.waitFor(`document.querySelector('.html-thread-editor .anchor-ref')?.textContent.includes('button')`, 'button editor');
+  assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor textarea').value`), '', 'normal reselection must not carry text');
+  await first.click(await first.framePoint('h1'));
+  await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Heading only'`, 'heading draft kept on its own element');
+  await first.evaluate(`(() => {
+    const input = document.querySelector('.html-thread-editor textarea');
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+
+  await first.click(await first.framePoint('[data-test="buy-team"]'));
+  await first.waitFor(`document.querySelector('.html-thread-editor .anchor-ref')?.textContent.includes('button')`, 'second editor');
   await first.evaluate(`(() => {
     const input = document.querySelector('.html-thread-editor textarea');
     input.value = 'Keep this across an update';
@@ -170,6 +189,8 @@ try {
   assert.equal((await state()).threads.length, 1, 'disabled Save must not create a thread');
   await first.click(await first.framePoint('h1'));
   await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Keep this across an update'`, 'draft carried to new element');
+  await waitForState(s => Object.values(s.drafts?.newThread || {})
+    .filter(draft => draft?.text === 'Keep this across an update').length === 1, 'moved text kept as one draft');
   await first.click(await first.center('.html-thread-editor .cancel'));
   console.log('PASS editor gating, unsent text and re-selection');
 

@@ -5297,8 +5297,17 @@
     // Skip a duplicate request while that load is in flight or after it
     // succeeded. Allow a retry once it finished without reporting this
     // version (for example, the request failed while the network was down).
-    if (frame.dataset.requestedVersion === token
-      && (frame.dataset.requestSettled !== token || (htmlFrameVersions.get(fileId) ?? -1) >= version)) return;
+    if ((htmlFrameVersions.get(fileId) ?? -1) >= version) {
+      // Already showing this version: nothing to reload, so clear the flag
+      // and confirm an open editor's selection directly.
+      staleHtmlFrames.delete(fileId);
+      if (fileId === activeFileId && newThreadEditor?.classList.contains('html-thread-editor')
+        && activeNewThreadDraft?.elementAnchor) {
+        postToPrototype('discuss:check-anchor', { anchor: activeNewThreadDraft.elementAnchor });
+      }
+      return;
+    }
+    if (frame.dataset.requestedVersion === token && frame.dataset.requestSettled !== token) return;
     frame.dataset.requestedVersion = token;
     delete frame.dataset.requestSettled;
     frame.addEventListener('load', () => {
@@ -5313,6 +5322,7 @@
     if (fileId === activeFileId) {
       const editor = newThreadEditor;
       if (editor?.classList.contains('html-thread-editor')) {
+        editor.dataset.carry = '1';
         editor.querySelector('.save').disabled = true;
         editor.querySelector('.prototype-selection-status').textContent = 'Prototype updated — checking selection…';
       }
@@ -5395,9 +5405,11 @@
       const status = editor.querySelector('.prototype-selection-status');
       if (message.found) {
         editor.dataset.sourceVersion = String(messageVersion);
+        delete editor.dataset.carry;
         save.disabled = false;
         status.textContent = '';
       } else {
+        editor.dataset.carry = '1';
         save.disabled = true;
         status.textContent = 'Element is gone — select it again';
       }
@@ -5427,7 +5439,9 @@
         if (error.status === 409 && error.code === 'stale_source_version') {
           // First fetch the current version. Reloading ?v=old could reuse a
           // cached document and repeat the same rejected report.
-          staleHtmlFrames.add(fileId);
+          if ((htmlFrameVersions.get(fileId) ?? -1) < (appliedSourceVersions.get(fileId) || 0)) {
+            staleHtmlFrames.add(fileId);
+          }
           requestReviewReconcile();
         } else if (activeFileId === fileId) setTimeout(syncHtmlAnchors, 1000);
       }).finally(() => {
@@ -7688,8 +7702,12 @@
     const elementAnchor = normalizeElementAnchor(selection.anchor);
     if (!elementAnchor) return;
     const fileId = activeFileId;
-    const carriedText = newThreadEditor?.classList.contains('html-thread-editor')
-      ? newThreadEditor.querySelector('textarea')?.value : null;
+    // Move unsent text only out of an editor whose element changed under it
+    // (stale or gone); an ordinary click on another element keeps drafts apart.
+    const previous = newThreadEditor?.classList.contains('html-thread-editor') ? newThreadEditor : null;
+    const carriedText = previous?.dataset.carry === '1' ? (previous.querySelector('textarea')?.value || '') : '';
+    const carriedFrom = carriedText.trim()
+      ? { anchor: Number(previous.dataset.draftAnchor), fileId: previous.dataset.fileId } : null;
     closeNewThreadEditor();
     const breadcrumb = typeof selection.breadcrumb === 'string' ? selection.breadcrumb : elementAnchor.selector;
     const snippet = typeof selection.snippet === 'string' ? selection.snippet : (elementAnchor.textDigest || '');
@@ -7698,6 +7716,8 @@
 
     const editor = document.createElement('div');
     editor.className = 'new-thread-editor html-thread-editor';
+    editor.dataset.draftAnchor = String(draftAnchor);
+    editor.dataset.fileId = fileId;
     editor.innerHTML = `
       <div class="anchor-ref">${escapeHtml(breadcrumb)}</div>
       <textarea placeholder="Comment on this element… (Esc to cancel)"></textarea>
@@ -7715,16 +7735,22 @@
     const textarea = editor.querySelector('textarea');
     const existingDraft = getNewThreadDraft(loadState(), draftAnchor, draftAnchor, fileId);
     if (existingDraft && existingDraft.text) textarea.value = existingDraft.text;
-    if (carriedText != null) {
+    if (carriedFrom) {
       textarea.value = carriedText;
-      if (carriedText) setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).catch(error =>
+      setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).catch(error =>
         showDraftMutationError(editor, "couldn't save draft — retry?", () =>
           setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId)));
+      // The text moved; do not leave a second copy on the old element.
+      if (Number.isFinite(carriedFrom.anchor) && (carriedFrom.anchor !== draftAnchor || carriedFrom.fileId !== fileId)) {
+        setNewThreadDraft(carriedFrom.anchor, carriedFrom.anchor, '', carriedFrom.fileId || fileId)
+          .catch(error => console.error('Failed to clear moved element-thread draft:', error));
+      }
     }
     const selectedVersion = Number(selection.sourceVersion);
     const knownVersion = appliedSourceVersions.get(fileId) || 0;
     editor.dataset.sourceVersion = String(Number.isSafeInteger(selectedVersion) ? selectedVersion : knownVersion);
     if ((selection.sourceVersion != null && selectedVersion < knownVersion) || staleHtmlFrames.has(fileId)) {
+      editor.dataset.carry = '1';
       editor.querySelector('.save').disabled = true;
       editor.querySelector('.prototype-selection-status').textContent = 'Prototype updated — checking selection…';
     }

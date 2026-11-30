@@ -120,11 +120,41 @@ fn thread(file: &str, version: u64) -> Value {
     json!({"fileId":file,"sourceVersion":version,"snippet":"A","text":"note","elementAnchor":{"selector":"#a","tag":"button","outerHtml":"<button id='a'>A</button>"}})
 }
 
+async fn assert_rejected_without_effects(
+    s: &Session,
+    route: &str,
+    body: Value,
+    status: u16,
+    code: &str,
+) {
+    let before = s.state().await;
+    let events = s.events();
+    let mut rx = s.bus.subscribe();
+    let response = s.post(route, body).await;
+    assert_eq!(response.status().as_u16(), status, "{route}");
+    let error: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    assert_eq!(error["error"]["code"], code, "{route}: {error}");
+    let after = s.state().await;
+    assert_eq!(after["files"], before["files"], "{route} changed files");
+    assert_eq!(
+        after["fileSourceVersions"], before["fileSourceVersions"],
+        "{route} changed file versions"
+    );
+    assert!(rx.try_recv().is_err(), "{route} emitted SSE");
+    assert_eq!(s.events(), events, "{route} emitted stdout");
+}
+
 #[tokio::test]
 async fn criterion_1_html_push_serves_updated_content_and_file_version_without_review_revision() {
     let (_dir, path) = fixture();
     let s = Session::start(&path, false).await;
     let before = s.state().await;
+    let on_disk = fs::read(&path).unwrap();
+    fs::write(
+        path.parent().unwrap().join("style.css"),
+        "body { color: red; }",
+    )
+    .unwrap();
     let response = s
         .post(
             "/api/source",
@@ -147,6 +177,15 @@ async fn criterion_1_html_push_serves_updated_content_and_file_version_without_r
     assert!(page.contains("New"));
     assert!(page.contains("<base href=\"/files/f-1/assets/\">"));
     assert!(page.contains("data-discuss-source-version=\"1\""));
+    assert_eq!(fs::read(&path).unwrap(), on_disk);
+    let asset = s
+        .client
+        .get(format!("{}/files/f-1/assets/style.css", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(asset.status(), 200);
+    assert_eq!(asset.text().await.unwrap(), "body { color: red; }");
     s.stop().await;
 }
 
@@ -161,15 +200,26 @@ async fn criterion_2_html_push_emits_one_matching_sse_and_stdout_event() {
     assert_eq!(event.kind, "source.updated");
     assert_eq!(event.payload, payload);
     assert_eq!(payload["kind"], "html");
-    assert!(payload.get("markdown").is_none());
-    assert!(rx.try_recv().is_err());
+    assert_eq!(payload["fileId"], "f-1");
     assert_eq!(
-        s.events()
-            .iter()
-            .filter(|event| event["kind"] == "source.updated")
-            .count(),
-        1
+        payload["sourceVersion"],
+        s.state().await["fileSourceVersions"]["f-1"]
     );
+    assert!(payload.get("markdown").is_none());
+    assert!(payload.get("renderedHtml").is_some());
+    assert!(rx.try_recv().is_err());
+    let stdout = s.events();
+    let updates: Vec<_> = stdout
+        .iter()
+        .filter(|event| event["kind"] == "source.updated")
+        .collect();
+    assert_eq!(updates.len(), 1);
+    let emitted = &updates[0]["payload"];
+    assert_eq!(emitted["kind"], "html");
+    assert_eq!(emitted["fileId"], payload["fileId"]);
+    assert_eq!(emitted["sourceVersion"], payload["sourceVersion"]);
+    assert!(emitted.get("markdown").is_none());
+    assert!(emitted.get("renderedHtml").is_some());
     s.stop().await;
 }
 
@@ -177,15 +227,17 @@ async fn criterion_2_html_push_emits_one_matching_sse_and_stdout_event() {
 async fn criterion_3_source_validation_matrix_and_markdown_empty_anchors() {
     let (_dir, path) = fixture();
     let s = Session::start(&path, false).await;
-    for body in [
-        json!({"markdown":"# wrong"}),
-        json!({}),
-        json!({"html":"ok","markdown":"bad"}),
-        json!({"html":"ok","threadAnchors":[{"threadId":"u-1"}]}),
-        json!({"html":"ok","other":true}),
+    for (body, code) in [
+        (json!({"markdown":"# wrong"}), "validation_error"),
+        (json!({}), "validation_error"),
+        (json!({"html":"ok","markdown":"bad"}), "validation_error"),
+        (
+            json!({"html":"ok","threadAnchors":[{"threadId":"u-1"}]}),
+            "validation_error",
+        ),
+        (json!({"html":"ok","other":true}), "bad_request"),
     ] {
-        let response = s.post("/api/source", body).await;
-        assert_eq!(response.status(), 400);
+        assert_rejected_without_effects(&s, "/api/source", body, 400, code).await;
     }
     assert_eq!(
         s.post("/api/source", json!({"html":"ok","threadAnchors":[]}))
@@ -202,12 +254,7 @@ async fn criterion_3_source_validation_matrix_and_markdown_empty_anchors() {
     )
     .await;
     for body in [json!({"markdown":"# New"}), json!({"threadAnchors":[]})] {
-        let response = s.post("/api/source", body).await;
-        assert_eq!(response.status(), 400);
-        assert_eq!(
-            serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()["error"]["code"],
-            "bad_request"
-        );
+        assert_rejected_without_effects(&s, "/api/source", body, 400, "bad_request").await;
     }
     assert_eq!(
         s.post(
@@ -245,12 +292,7 @@ async fn criterion_3_image_and_live_html_source_updates_are_rejected() {
             Arc::new(Mutex::new(vec![])),
         )
         .await;
-        let response = s.post("/api/source", body).await;
-        assert_eq!(response.status(), 400);
-        assert_eq!(
-            serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()["error"]["code"],
-            "validation_error"
-        );
+        assert_rejected_without_effects(&s, "/api/source", body, 400, "validation_error").await;
         s.stop().await;
     }
 }
@@ -314,6 +356,34 @@ async fn criterion_5_anchor_resolve_rejects_stale_and_current_detaches_and_reatt
         200
     );
     assert!(s.state().await["threads"][0].get("orphaned").is_none());
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn html_push_preserves_orphaned_thread_until_anchor_resolution() {
+    let (_dir, path) = fixture();
+    let s = Session::start(&path, false).await;
+    assert_eq!(s.post("/api/threads", thread("f-1", 0)).await.status(), 200);
+    assert_eq!(
+        s.post(
+            "/api/anchors/resolve",
+            json!({"fileId":"f-1","sourceVersion":0,"detachedThreadIds":["u-1"]}),
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(s.state().await["threads"][0]["orphaned"], true);
+    let before = s.state().await;
+    let response = s
+        .post("/api/source", json!({"html":"<p>updated</p>"}))
+        .await;
+    assert_eq!(response.status(), 200);
+    let payload: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    assert_eq!(payload["orphanedThreadIds"], json!(["u-1"]));
+    let after = s.state().await;
+    assert_eq!(after["threads"][0]["orphaned"], true);
+    assert_eq!(after["reviewRevision"], before["reviewRevision"]);
     s.stop().await;
 }
 
@@ -382,54 +452,81 @@ async fn criterion_7_file_add_containment_and_validation_matrix() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&path, &alias).unwrap();
     #[cfg(unix)]
-    {
-        let response = s.post("/api/files", json!({"path":alias})).await;
-        assert_eq!(response.status(), 409);
-        assert_eq!(
-            serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()["error"]["code"],
-            "duplicate_file"
-        );
-    }
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":alias}),
+        409,
+        "duplicate_file",
+    )
+    .await;
     for (name, bytes) in [("bad.html", vec![0xff]), ("bad.txt", b"text".to_vec())] {
         let file = dir.path().join(name);
         fs::write(&file, bytes).unwrap();
-        assert_eq!(
-            s.post("/api/files", json!({"path":file})).await.status(),
-            400
-        );
+        assert_rejected_without_effects(
+            &s,
+            "/api/files",
+            json!({"path":file}),
+            400,
+            "validation_error",
+        )
+        .await;
     }
     let outer = tempfile::tempdir().unwrap();
     let outside = outer.path().join("outside.html");
     fs::write(&outside, "outside").unwrap();
-    assert_eq!(
-        s.post("/api/files", json!({"path":outside})).await.status(),
-        400
-    );
-    assert_eq!(
-        s.post("/api/files", json!({"path":sub.join("../..").join(outer.path().file_name().unwrap()).join("outside.html")}))
-            .await
-            .status(),
-        400
-    );
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":outside}),
+        400,
+        "validation_error",
+    )
+    .await;
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":sub.join("../..").join(outer.path().file_name().unwrap()).join("outside.html")}),
+        400,
+        "validation_error",
+    )
+    .await;
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":dir.path().join("missing.html")}),
+        404,
+        "not_found",
+    )
+    .await;
     #[cfg(unix)]
     {
         let escape = dir.path().join("escape.html");
         std::os::unix::fs::symlink(&outside, &escape).unwrap();
-        assert_eq!(
-            s.post("/api/files", json!({"path":escape})).await.status(),
-            400
-        );
+        assert_rejected_without_effects(
+            &s,
+            "/api/files",
+            json!({"path":escape}),
+            400,
+            "validation_error",
+        )
+        .await;
         // A FIFO must be refused before open(), which would otherwise block.
         let fifo = dir.path().join("pipe.html");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         if made.is_ok_and(|status| status.success()) {
-            let response = tokio::time::timeout(
+            tokio::time::timeout(
                 Duration::from_secs(5),
-                s.post("/api/files", json!({"path":fifo})),
+                assert_rejected_without_effects(
+                    &s,
+                    "/api/files",
+                    json!({"path":fifo}),
+                    400,
+                    "validation_error",
+                ),
             )
             .await
             .expect("FIFO add must not block");
-            assert_eq!(response.status(), 400);
         }
     }
     assert_eq!(s.state().await["files"].as_array().unwrap().len(), 3);
@@ -556,10 +653,14 @@ async fn criterion_7_rejects_live_pr_offline_demo_and_no_root() {
             Arc::new(Mutex::new(vec![])),
         )
         .await;
-        assert_eq!(
-            s.post("/api/files", json!({"path":path})).await.status(),
-            400
-        );
+        assert_rejected_without_effects(
+            &s,
+            "/api/files",
+            json!({"path":path}),
+            400,
+            "validation_error",
+        )
+        .await;
         s.stop().await;
     }
     let app = AppState::for_process()
@@ -575,10 +676,14 @@ async fn criterion_7_rejects_live_pr_offline_demo_and_no_root() {
         Arc::new(Mutex::new(vec![])),
     )
     .await;
-    assert_eq!(
-        s.post("/api/files", json!({"path":path})).await.status(),
-        400
-    );
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":path}),
+        400,
+        "validation_error",
+    )
+    .await;
     s.stop().await;
 }
 fn html_source_for_test(path: &Path) -> Source {
@@ -598,6 +703,9 @@ async fn source_body_limit_accepts_16_mib_and_rejects_larger_body() {
     let s = Session::start(&path, false).await;
     let base = "{\"html\":\"\"}".len();
     for (size, status) in [(16 * 1024 * 1024, 200), (16 * 1024 * 1024 + 1, 400)] {
+        let before = s.state().await;
+        let events = s.events();
+        let mut rx = s.bus.subscribe();
         let body = format!("{{\"html\":\"{}\"}}", "a".repeat(size - base));
         let response = s
             .client
@@ -608,6 +716,23 @@ async fn source_body_limit_accepts_16_mib_and_rejects_larger_body() {
             .await
             .unwrap();
         assert_eq!(response.status().as_u16(), status);
+        if status == 400 {
+            let after = s.state().await;
+            assert_eq!(after["files"], before["files"]);
+            assert_eq!(after["fileSourceVersions"], before["fileSourceVersions"]);
+            assert_eq!(s.events(), events);
+            assert!(rx.try_recv().is_err());
+            let page = s
+                .client
+                .get(format!("{}/files/f-1", s.url))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            assert!(page.contains(&"a".repeat(1024)));
+        }
     }
     s.stop().await;
 }
@@ -619,13 +744,21 @@ async fn file_limit_accepts_16_mib_and_rejects_16_mib_plus_one() {
     for (size, status) in [(16 * 1024 * 1024, 201), (16 * 1024 * 1024 + 1, 400)] {
         let file = dir.path().join(format!("{size}.html"));
         fs::write(&file, vec![b'a'; size]).unwrap();
-        assert_eq!(
-            s.post("/api/files", json!({"path":file}))
-                .await
-                .status()
-                .as_u16(),
-            status
-        );
+        if status == 400 {
+            assert_rejected_without_effects(
+                &s,
+                "/api/files",
+                json!({"path":file}),
+                400,
+                "validation_error",
+            )
+            .await;
+        } else {
+            assert_eq!(
+                s.post("/api/files", json!({"path":file})).await.status(),
+                201
+            );
+        }
     }
     s.stop().await;
 }
