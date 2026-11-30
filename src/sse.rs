@@ -11,20 +11,37 @@ pub struct BroadcastEvent {
 #[derive(Clone, Debug)]
 pub struct EventBus {
     tx: broadcast::Sender<BroadcastEvent>,
+    page_tx: broadcast::Sender<BroadcastEvent>,
 }
 
 impl EventBus {
     pub fn new(capacity: usize) -> Self {
         let (tx, _) = broadcast::channel(capacity);
+        let (page_tx, _) = broadcast::channel(capacity);
 
-        Self { tx }
+        Self { tx, page_tx }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BroadcastEvent> {
         self.tx.subscribe()
     }
 
+    pub fn subscribe_page(&self) -> broadcast::Receiver<BroadcastEvent> {
+        self.page_tx.subscribe()
+    }
+
     pub fn publish(&self, event: BroadcastEvent) {
+        let _ = self.page_tx.send(event.clone());
+        let _ = self.tx.send(event);
+    }
+
+    /// Only the page stream receives the revision; agent payloads stay unchanged.
+    pub fn publish_review(&self, event: BroadcastEvent, revision: u64) {
+        let mut page_event = event.clone();
+        if let Some(payload) = page_event.payload.as_object_mut() {
+            payload.insert("reviewRevision".to_string(), revision.into());
+        }
+        let _ = self.page_tx.send(page_event);
         let _ = self.tx.send(event);
     }
 }
@@ -42,6 +59,29 @@ mod tests {
                 "threadId": "u-1"
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn review_publication_revises_only_page_payload() {
+        let bus = EventBus::new(2);
+        let mut page = bus.subscribe_page();
+        let mut agent = bus.subscribe();
+        let original = event("thread.created");
+        bus.publish_review(original.clone(), 7);
+        assert_eq!(agent.recv().await.expect("agent event"), original);
+        let page_event = page.recv().await.expect("page event");
+        assert_eq!(page_event.kind, original.kind);
+        assert_eq!(page_event.payload["threadId"], "u-1");
+        assert_eq!(page_event.payload["reviewRevision"], 7);
+        bus.publish(event("source.updated"));
+        assert!(
+            page.recv()
+                .await
+                .expect("other event")
+                .payload
+                .get("reviewRevision")
+                .is_none()
+        );
     }
 
     #[tokio::test]

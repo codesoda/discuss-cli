@@ -22,6 +22,7 @@ pub struct State {
     drafts: Drafts,
     deleted_at: HashMap<ThreadId, DateTime<Utc>>,
     source_version: u64,
+    review_revision: u64,
     global_source_revision: u64,
     file_source_revisions: HashMap<super::FileId, u64>,
 }
@@ -36,6 +37,8 @@ pub struct StateSnapshot {
     pub drafts: Drafts,
     #[serde(default)]
     pub source_version: u64,
+    #[serde(default)]
+    pub review_revision: u64,
     #[serde(default)]
     pub files: Vec<FileMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +84,14 @@ impl State {
         self.source_version
     }
 
+    pub fn review_revision(&self) -> u64 {
+        self.review_revision
+    }
+
+    fn bump_review_revision(&mut self) {
+        self.review_revision += 1;
+    }
+
     pub fn bump_source_version(&mut self) -> u64 {
         self.source_version += 1;
         self.global_source_revision = self.source_version;
@@ -120,12 +131,14 @@ impl State {
 
     pub fn add_thread(&mut self, thread: Thread) -> Thread {
         self.threads.push(thread.clone());
+        self.bump_review_revision();
         thread
     }
 
     pub fn soft_delete_thread(&mut self, thread_id: &ThreadId) {
         if self.threads.iter().any(|thread| &thread.id == thread_id) {
             self.deleted_at.insert(thread_id.clone(), Utc::now());
+            self.bump_review_revision();
         }
     }
 
@@ -134,6 +147,7 @@ impl State {
             .entry(reply.thread_id.clone())
             .or_default()
             .push(reply.clone());
+        self.bump_review_revision();
         reply
     }
 
@@ -142,34 +156,41 @@ impl State {
             .entry(take.thread_id.clone())
             .or_default()
             .push(take.clone());
+        self.bump_review_revision();
         take
     }
 
     pub fn set_resolution(&mut self, thread_id: ThreadId, resolution: Resolution) -> Resolution {
         self.resolutions.insert(thread_id, resolution.clone());
+        self.bump_review_revision();
         resolution
     }
 
     pub fn clear_resolution(&mut self, thread_id: &ThreadId) {
         self.resolutions.remove(thread_id);
+        self.bump_review_revision();
     }
 
     pub fn upsert_new_thread_draft(&mut self, key: NewThreadDraftKey, draft: Draft) -> Draft {
         self.drafts.new_thread.insert(key, draft.clone());
+        self.bump_review_revision();
         draft
     }
 
     pub fn clear_new_thread_draft(&mut self, key: &NewThreadDraftKey) {
         self.drafts.new_thread.remove(key);
+        self.bump_review_revision();
     }
 
     pub fn upsert_followup_draft(&mut self, thread_id: ThreadId, draft: Draft) -> Draft {
         self.drafts.followup.insert(thread_id, draft.clone());
+        self.bump_review_revision();
         draft
     }
 
     pub fn clear_followup_draft(&mut self, thread_id: &ThreadId) {
         self.drafts.followup.remove(thread_id);
+        self.bump_review_revision();
     }
 
     pub fn snapshot(&self) -> StateSnapshot {
@@ -189,6 +210,7 @@ impl State {
                 followup: active_value_map(&self.drafts.followup, &active_thread_ids),
             },
             source_version: self.source_version,
+            review_revision: self.review_revision,
             files: Vec::new(),
             verdict_config: None,
             pr_session: None,
@@ -256,6 +278,27 @@ mod tests {
             text: text.to_string(),
             updated_at: timestamp(1),
         }
+    }
+
+    #[test]
+    fn review_revision_tracks_mutations_but_not_source_changes() {
+        let mut state = State::default();
+        assert_eq!(state.snapshot().review_revision, 0);
+        state.bump_source_version();
+        assert_eq!(state.snapshot().review_revision, 0);
+
+        let thread_id = ThreadId("u-1".to_string());
+        state.add_thread(thread("u-1", 1));
+        assert_eq!(state.snapshot().review_revision, 1);
+        let key = NewThreadDraftKey::new(default_file_id(), 3, 5);
+        state.upsert_new_thread_draft(key.clone(), draft("draft"));
+        state.clear_new_thread_draft(&key);
+        state.clear_new_thread_draft(&key); // idempotent clear still emits a review event
+        assert_eq!(state.snapshot().review_revision, 4);
+        state.soft_delete_thread(&thread_id);
+        assert_eq!(state.snapshot().review_revision, 5);
+        state.soft_delete_thread(&ThreadId("missing".to_string()));
+        assert_eq!(state.snapshot().review_revision, 5);
     }
 
     #[test]

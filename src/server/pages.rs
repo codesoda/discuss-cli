@@ -225,19 +225,39 @@ pub(super) async fn post_api_heartbeat(AxumState(app_state): AxumState<AppState>
     }
 }
 
+/// Tells the page to re-read `/api/state`. A poisoned lock still holds a
+/// valid revision, so read it rather than panic inside the stream.
+fn stream_sync_event(app_state: &AppState) -> SseEvent {
+    let revision = app_state
+        .state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .review_revision();
+    SseEvent::default()
+        .event("stream.sync")
+        .data(serde_json::json!({ "reviewRevision": revision }).to_string())
+}
+
 pub(super) async fn get_api_events(
     AxumState(app_state): AxumState<AppState>,
     RawQuery(query): RawQuery,
 ) -> impl IntoResponse {
-    let mut events = app_state.bus.subscribe();
+    let is_page = query
+        .as_deref()
+        .is_some_and(|query| query.split('&').any(|pair| pair == "client=page"));
+    let mut events = if is_page {
+        app_state.bus.subscribe_page()
+    } else {
+        app_state.bus.subscribe()
+    };
     let mut shutdown = app_state.subscribe_shutdown();
     // Only the review page counts as open. Agents can read this stream too.
-    let open_page = query
-        .as_deref()
-        .is_some_and(|query| query.split('&').any(|pair| pair == "client=page"))
-        .then(|| app_state.activity.open_page());
+    let open_page = is_page.then(|| app_state.activity.open_page());
     let stream = async_stream::stream! {
         let _open_page = open_page;
+        if is_page {
+            yield Ok::<_, std::convert::Infallible>(stream_sync_event(&app_state));
+        }
         loop {
             tokio::select! {
                 biased;
@@ -257,7 +277,12 @@ pub(super) async fn get_api_events(
                                 SseEvent::default().event(event.kind).data(payload),
                             );
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            // The page re-reads state; agent streams keep skipping.
+                            if is_page {
+                                yield Ok::<_, std::convert::Infallible>(stream_sync_event(&app_state));
+                            }
+                        },
                         Err(broadcast::error::RecvError::Closed) => break,
                     }
                 }
