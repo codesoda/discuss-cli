@@ -3651,7 +3651,8 @@
       control.disabled = true;
     });
     // Saved UI preferences (theme, section folding) remain available after
-    // Done; document mutations do not. "Review changes before applying" is
+    // Done. The document pane itself, including its heading fold toggles,
+    // stays inert (see body.review-complete .workspace). "Review changes before applying" is
     // session state on the server, not a saved preference, so it stays
     // disabled once the session has ended.
     document.querySelectorAll('#settings-toggle, #settings-close, #settings-theme-list button, #fold-sections-toggle').forEach(control => {
@@ -3675,7 +3676,9 @@
 
   function blockCompletedInteraction(event) {
     if (!reviewComplete) return;
-    if (event.target.closest && event.target.closest('#done-banner, #thread-selection-actions')) return;
+    // Settings stays usable after Done; markReviewComplete re-enables its
+    // preference controls.
+    if (event.target.closest && event.target.closest('#done-banner, #thread-selection-actions, #settings-toggle, #settings-modal')) return;
     event.preventDefault();
     event.stopPropagation();
   }
@@ -6785,7 +6788,7 @@
       if (anchor.xEndPct > anchor.xPct && anchor.yEndPct > anchor.yPct) {
         openImagePinEditor(anchor);
       } else {
-        const message = 'Drag both across and down to select a region.';
+        const message = 'Drag diagonally to select a region.';
         announce(message);
         setTimeout(() => { if (hint.textContent === message) announce(''); }, 2500);
       }

@@ -90,7 +90,7 @@ Everything runs in-process on distinct loopback origins. Demo mode never invokes
 
 ### Review controls
 
-The gear beside Discuss opens Settings for appearance (System, Light, or Dark), **Collapsible sections** under Document display, and **Review changes before applying**. Collapsible sections shows expand/collapse controls beside Markdown headings; the setting persists across sessions. Review changes before applying holds agent document changes for your approval; it does not change how you edit text yourself.
+The gear beside Discuss opens Settings for appearance (System, Light, or Dark), **Collapsible sections** under Document display, and **Review changes before applying**. Collapsible sections shows expand/collapse controls beside Markdown headings; the setting persists across sessions (outside demo mode). Review changes before applying holds agent document changes for your approval; it does not change how you edit text yourself.
 
 The content pane's mode menu shows **Comment / Edit** for Markdown and **Comment / Interact** for prototypes and live apps. Open it by hover, click, or keyboard. **Request rewrite…** appears below the Markdown modes and sends a document-scoped request to the connected agent; proposed rewrites still need your approval. Images and diffs do not show irrelevant mode choices.
 

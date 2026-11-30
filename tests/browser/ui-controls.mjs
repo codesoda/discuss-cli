@@ -197,18 +197,26 @@ test('settings theme and folding controls stay inside the dialog; Tab skips disa
   assert.match(page, /\.settings-dialog \.theme-menu-list \{ position: static;/);
   let handler;
   let focused;
-  const control = (extra = {}) => ({ getClientRects: () => [1], focus() { focused = this; }, ...extra });
-  const first = control();
-  const checkbox = control();
-  const last = control();
+  let prevented;
+  const control = (tag, extra = {}) => ({ tag, getClientRects: () => [1], focus() { focused = this; }, ...extra });
+  const first = control('button');
+  const checkbox = control('input');
+  const last = control('button');
   // Unreachable controls sit after `last`: without the disabled or hidden
   // filter, Tab from `last` would move to them instead of wrapping.
-  const disabled = control({ disabled: true });
-  const hidden = control({ getClientRects: () => [] });
+  const disabled = control('input', { disabled: true });
+  const hidden = control('button', { getClientRects: () => [] });
   const all = [first, checkbox, last, disabled, hidden];
+  // Match each comma-separated part by tag, honouring `:not(:disabled)`, so
+  // the stub fails if the handler drops `input` or the disabled filter.
+  const select = selector => {
+    const parts = selector.split(',').map(part => part.trim()).map(part => ({
+      tag: part.split(':')[0], enabledOnly: part.includes(':not(:disabled)'),
+    }));
+    return all.filter(item => parts.some(part => part.tag === item.tag && !(part.enabledOnly && item.disabled)));
+  };
   const context = vm.createContext({
-    settingsModal: { addEventListener: (_, fn) => { handler = fn; },
-      querySelectorAll: selector => selector.includes(':not(:disabled)') ? all.filter(item => !item.disabled) : all },
+    settingsModal: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: select },
     settingsToggle: { focus() {} },
     document: { activeElement: last },
     closeSettings() {},
@@ -219,6 +227,14 @@ test('settings theme and folding controls stay inside the dialog; Tab skips disa
   context.document.activeElement = first;
   handler({ key: 'Tab', shiftKey: true, preventDefault() {} });
   assert.equal(focused, last, 'Shift+Tab from first wraps to the last reachable control');
+  // The folding checkbox is an `input`; Shift+Tab from it moves normally
+  // inside the dialog instead of wrapping to the last control.
+  focused = null;
+  prevented = false;
+  context.document.activeElement = checkbox;
+  handler({ key: 'Tab', shiftKey: true, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, 'Shift+Tab from the checkbox is not trapped');
+  assert.equal(focused, null);
 });
 
 test('settings checkbox restores and persists folding without removing heading controls', () => {
@@ -226,6 +242,23 @@ test('settings checkbox restores and persists folding without removing heading c
   assert.match(settings, /id="fold-sections-toggle" type="checkbox"/);
   assert.doesNotMatch(between('<div class="pane-tools"', '<div id="proposal-ribbon"'), /fold-sections-toggle|document-menu/);
   assert.match(page, /#settings-theme-list button, #fold-sections-toggle/);
+  // After Done the saved preferences stay usable, but the document pane
+  // (heading fold toggles included) stays inert.
+  assert.match(page, /body\.review-complete \.workspace \{ pointer-events: none;/);
+  // The post-Done click guard must let the Settings controls through.
+  const guard = vm.createContext({ reviewComplete: true });
+  vm.runInContext(between('  function blockCompletedInteraction(event)', '  function updateFinishReviewButtonLabel()'), guard);
+  const clickOn = matches => {
+    let blocked = false;
+    guard.blockCompletedInteraction({
+      target: { closest: selector => selector.split(',').some(part => matches.includes(part.trim())) },
+      preventDefault() { blocked = true; }, stopPropagation() {},
+    });
+    return blocked;
+  };
+  assert.equal(clickOn(['#settings-toggle']), false, 'Settings opens after Done');
+  assert.equal(clickOn(['#settings-modal']), false, 'Settings controls work after Done');
+  assert.equal(clickOn(['#doc-content']), true, 'document clicks stay blocked after Done');
   const changes = [];
   let saved = false;
   const checkbox = { checked: true, addEventListener(type, callback) { this[type] = callback; } };
