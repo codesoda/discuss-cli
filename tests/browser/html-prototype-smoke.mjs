@@ -2,6 +2,7 @@
 // Usage: DISCUSS_URL=http://127.0.0.1:7791 CDP_URL=http://127.0.0.1:9226 node tests/browser/html-prototype-smoke.mjs
 
 import fs from 'node:fs';
+import path from 'node:path';
 
 const discussUrl = process.env.DISCUSS_URL || 'http://127.0.0.1:7791';
 const cdpUrl = process.env.CDP_URL || 'http://127.0.0.1:9226';
@@ -113,7 +114,7 @@ await waitFor(
 const injectedScript = await evaluate(
   `document.querySelector('.prototype-frame').contentDocument.querySelector('script[src*="discuss-inspect"]')?.getAttribute('src')`,
 );
-if (injectedScript !== '/assets/discuss-inspect.js?v=5') {
+if (injectedScript !== '/assets/discuss-inspect.js?v=6') {
   throw new Error(`Inspector URL is not cache-busted: ${injectedScript}`);
 }
 
@@ -279,6 +280,80 @@ for (let attempt = 0; attempt < 50; attempt++) {
 }
 if (apiState.threads?.[0]?.orphaned !== true) {
   throw new Error('Removed element was not reported as detached');
+}
+// Replace the source three times in quick succession. The last version wins,
+// and the existing wrapper must remain mounted while the iframe reloads.
+const frameWrapperBefore = await evaluate(`(() => {
+  const wrapper = document.querySelector('.html-review');
+  wrapper.__smokeIdentity = true;
+  return wrapper.dataset.fileId;
+})()`);
+const sourcePath = apiState.files[0].path;
+async function updateHtml(html) {
+  const response = await fetch(`${discussUrl}/api/source`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileId: 'f-1', html }),
+  });
+  if (!response.ok) throw new Error(`HTML source push failed: ${response.status} ${await response.text()}`);
+  return response.json();
+}
+const prototype = label => `<!doctype html><html><body><h1>Ship reliable software</h1><section id="pricing"><button data-test="buy-team">${label}</button></section></body></html>`;
+for (const label of ['First push', 'Second push', 'Start trial']) await updateHtml(prototype(label));
+await waitFor(`document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')?.textContent === 'Start trial'`, 'final rapid HTML update');
+const wrapperKept = await evaluate(`document.querySelector('.html-review')?.__smokeIdentity === true && document.querySelector('.html-review')?.dataset.fileId === ${JSON.stringify(frameWrapperBefore)}`);
+if (!wrapperKept) throw new Error('HTML source update replaced the iframe wrapper');
+await waitFor(`document.querySelector('.element-thread')?.classList.contains('orphaned') === false`, 'restored element re-attached');
+await updateHtml(prototype('Target gone'));
+await waitFor(`document.querySelector('.element-thread')?.classList.contains('orphaned') === true`, 'updated element detached');
+await updateHtml(prototype('Start trial'));
+await waitFor(`document.querySelector('.element-thread')?.classList.contains('orphaned') === false`, 'updated element re-attached');
+
+// Keep a draft open while its target disappears. Rechecking must not allow a
+// stale Save, and choosing a new element must preserve the unsent comment.
+await click(await framePoint('[data-test="buy-team"]'));
+await waitFor(`!!document.querySelector('.html-thread-editor')`, 'editor before removal');
+await evaluate(`(() => {
+  const input = document.querySelector('.html-thread-editor textarea');
+  input.value = 'Keep this across an update';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+})()`);
+const beforeCount = (await (await fetch(`${discussUrl}/api/state`)).json()).threads.length;
+await updateHtml(prototype('Removed target'));
+await waitFor(`document.querySelector('.html-thread-editor .prototype-selection-status')?.textContent.includes('Element is gone')`, 'removed editor target checked');
+const blockedSave = await evaluate(`document.querySelector('.html-thread-editor .save').disabled && document.querySelector('.html-thread-editor textarea').value === 'Keep this across an update'`);
+if (!blockedSave) throw new Error('Removed target did not preserve and disable the editor');
+await click(await center('.html-thread-editor .save'));
+if ((await (await fetch(`${discussUrl}/api/state`)).json()).threads.length !== beforeCount) throw new Error('Disabled Save created a thread');
+await click(await framePoint('h1'));
+await waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Keep this across an update'`, 'draft carried to next selection');
+await click(await center('.html-thread-editor .cancel'));
+
+// Drop the browser network while the server updates an inactive file and adds
+// another. stream.sync on reconnect must recover both without a page reload.
+const fixtureDir = fs.mkdtempSync(path.join(path.dirname(sourcePath), '.discuss-html-smoke-'));
+const addedPath = path.join(fixtureDir, 'added.html');
+fs.writeFileSync(addedPath, prototype('Added file'));
+await send('Network.enable');
+await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+try {
+  await updateHtml(prototype('Missed while offline'));
+  const addedResponse = await fetch(`${discussUrl}/api/files`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: addedPath }),
+  });
+  if (addedResponse.status !== 201) throw new Error(`HTML file add failed: ${addedResponse.status} ${await addedResponse.text()}`);
+  const added = await addedResponse.json();
+  await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await waitFor(`document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]')`, 'missed file recovered', 120);
+  await waitFor(`document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')?.textContent === 'Missed while offline'`, 'missed HTML source recovered', 120);
+  await click(await center(`.file-item[data-file-id="${added.file.id}"]`));
+  await waitFor(`document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')?.textContent === 'Added file'`, 'added file opens');
+  await updateHtml(prototype('Updated while inactive'));
+  await click(await center('.file-item[data-file-id="f-1"]'));
+  await waitFor(`document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')?.textContent === 'Updated while inactive'`, 'inactive updated file reloads on switch');
+} finally {
+  await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  fs.rmSync(fixtureDir, { recursive: true, force: true });
 }
 await click(await center('#finish-review'));
 await waitFor(`document.body.classList.contains('review-complete')`, 'review completion');
