@@ -46,7 +46,14 @@ impl Session {
                 content: "<html><body>Old</body></html>".into(),
             }],
         })
-        .with_hold_agent_edits(hold);
+        .with_hold_agent_edits(hold)
+        .with_no_save(true);
+        Self::launch(app, bus, stdout).await
+    }
+    /// Launch an app built by `observed`, watching the same bus and stdout the
+    /// app writes to, so "no SSE / no stdout" checks can actually fail.
+    async fn launch_observed((app, stdout): (AppState, Arc<Mutex<Vec<u8>>>)) -> Self {
+        let bus = app.bus.clone();
         Self::launch(app, bus, stdout).await
     }
     async fn launch(app: AppState, bus: Arc<EventBus>, stdout: Arc<Mutex<Vec<u8>>>) -> Self {
@@ -109,6 +116,18 @@ impl Session {
         let _ = self.stop.take().unwrap().send(());
         self.server.await.unwrap().unwrap();
     }
+}
+/// Build an app whose SSE bus and stdout are captured by the test, with
+/// history archives disabled.
+fn observed(build: impl FnOnce(AppState) -> AppState) -> (AppState, Arc<Mutex<Vec<u8>>>) {
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app = AppState::new(
+        State::new_shared(),
+        Arc::new(EventBus::new(128)),
+        Arc::new(EventEmitter::boxed(Sink(stdout.clone()))),
+    )
+    .with_no_save(true);
+    (build(app), stdout)
 }
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -246,13 +265,7 @@ async fn criterion_3_source_validation_matrix_and_markdown_empty_anchors() {
         200
     );
     s.stop().await;
-    let app = AppState::for_process().with_markdown_source("# Old");
-    let s = Session::launch(
-        app,
-        Arc::new(EventBus::new(2)),
-        Arc::new(Mutex::new(vec![])),
-    )
-    .await;
+    let s = Session::launch_observed(observed(|app| app.with_markdown_source("# Old"))).await;
     for body in [json!({"markdown":"# New"}), json!({"threadAnchors":[]})] {
         assert_rejected_without_effects(&s, "/api/source", body, 400, "bad_request").await;
     }
@@ -271,27 +284,25 @@ async fn criterion_3_source_validation_matrix_and_markdown_empty_anchors() {
 #[tokio::test]
 async fn criterion_3_image_and_live_html_source_updates_are_rejected() {
     let (_dir, path) = fixture();
-    let image = AppState::for_process().with_source(Source {
-        files: vec![File {
-            id: FileId("f-1".into()),
-            path: path.display().to_string(),
-            kind: FileKind::Image,
-            content: String::new(),
-        }],
+    let image = observed(|app| {
+        app.with_source(Source {
+            files: vec![File {
+                id: FileId("f-1".into()),
+                path: path.display().to_string(),
+                kind: FileKind::Image,
+                content: String::new(),
+            }],
+        })
     });
-    let live = AppState::for_process()
-        .with_source(html_source_for_test(&path))
-        .with_live_frame_url("http://example.com");
+    let live = observed(|app| {
+        app.with_source(html_source_for_test(&path))
+            .with_live_frame_url("http://example.com")
+    });
     for (app, body) in [
         (image, json!({"markdown":"x","threadAnchors":[]})),
         (live, json!({"html":"x"})),
     ] {
-        let s = Session::launch(
-            app,
-            Arc::new(EventBus::new(2)),
-            Arc::new(Mutex::new(vec![])),
-        )
-        .await;
+        let s = Session::launch_observed(app).await;
         assert_rejected_without_effects(&s, "/api/source", body, 400, "validation_error").await;
         s.stop().await;
     }
@@ -390,27 +401,24 @@ async fn html_push_preserves_orphaned_thread_until_anchor_resolution() {
 #[tokio::test]
 async fn criterion_6_html_thread_checks_per_file_version() {
     let (_dir, path) = fixture();
-    let app = AppState::for_process().with_source(Source {
-        files: vec![
-            File {
-                id: FileId("f-1".into()),
-                path: path.display().to_string(),
-                kind: FileKind::Html,
-                content: "old".into(),
-            },
-            File {
-                id: FileId("f-2".into()),
-                path: "notes.md".into(),
-                kind: FileKind::Markdown,
-                content: "# Notes".into(),
-            },
-        ],
-    });
-    let s = Session::launch(
-        app,
-        Arc::new(EventBus::new(2)),
-        Arc::new(Mutex::new(vec![])),
-    )
+    let s = Session::launch_observed(observed(|app| {
+        app.with_source(Source {
+            files: vec![
+                File {
+                    id: FileId("f-1".into()),
+                    path: path.display().to_string(),
+                    kind: FileKind::Html,
+                    content: "old".into(),
+                },
+                File {
+                    id: FileId("f-2".into()),
+                    path: "notes.md".into(),
+                    kind: FileKind::Markdown,
+                    content: "# Notes".into(),
+                },
+            ],
+        })
+    }))
     .await;
     assert_eq!(
         s.post("/api/source", json!({"fileId":"f-1","html":"new"}))
@@ -605,6 +613,15 @@ async fn criterion_9_concurrent_duplicate_adds_have_one_winner() {
     s.stop().await;
 }
 
+/// `file.added` can reach stdout after `session.done` when the add wins the
+/// race, so look up the Done event by kind instead of taking the last line.
+fn done_event(s: &Session) -> Value {
+    s.events()
+        .into_iter()
+        .find(|event| event["kind"] == "session.done")
+        .expect("session.done event")
+}
+
 #[tokio::test]
 async fn criterion_9_add_racing_done_is_in_transcript_or_rejected() {
     let (dir, path) = fixture();
@@ -618,17 +635,14 @@ async fn criterion_9_add_racing_done_is_in_transcript_or_rejected() {
     assert_eq!(done.status(), 200);
     match add.status().as_u16() {
         201 => assert!(
-            s.events().last().unwrap()["payload"]["files"]
+            done_event(&s)["payload"]["files"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|file| file["id"] == "f-2")
         ),
         409 => assert_eq!(
-            s.events().last().unwrap()["payload"]["files"]
-                .as_array()
-                .unwrap()
-                .len(),
+            done_event(&s)["payload"]["files"].as_array().unwrap().len(),
             1
         ),
         other => panic!("unexpected add status {other}"),
@@ -640,20 +654,17 @@ async fn criterion_9_add_racing_done_is_in_transcript_or_rejected() {
 async fn criterion_7_rejects_live_pr_offline_demo_and_no_root() {
     let (_dir, path) = fixture();
     for app in [
-        AppState::for_process()
-            .with_source(html_source_for_test(&path))
-            .with_live_frame_url("http://example.com"),
-        AppState::for_process()
-            .with_source(html_source_for_test(&path))
-            .with_offline_demo(),
-        AppState::for_process().with_markdown_source("# No HTML"),
+        observed(|app| {
+            app.with_source(html_source_for_test(&path))
+                .with_live_frame_url("http://example.com")
+        }),
+        observed(|app| {
+            app.with_source(html_source_for_test(&path))
+                .with_offline_demo()
+        }),
+        observed(|app| app.with_markdown_source("# No HTML")),
     ] {
-        let s = Session::launch(
-            app,
-            Arc::new(EventBus::new(2)),
-            Arc::new(Mutex::new(vec![])),
-        )
-        .await;
+        let s = Session::launch_observed(app).await;
         assert_rejected_without_effects(
             &s,
             "/api/files",
@@ -664,18 +675,14 @@ async fn criterion_7_rejects_live_pr_offline_demo_and_no_root() {
         .await;
         s.stop().await;
     }
-    let app = AppState::for_process()
-        .with_source(html_source_for_test(&path))
-        .with_pr_session(
-            discuss::pr::GithubPrUrl::parse("https://github.com/codesoda/discuss-cli/pull/61")
-                .unwrap(),
-            "secret".into(),
-        );
-    let s = Session::launch(
-        app,
-        Arc::new(EventBus::new(2)),
-        Arc::new(Mutex::new(vec![])),
-    )
+    let s = Session::launch_observed(observed(|app| {
+        app.with_source(html_source_for_test(&path))
+            .with_pr_session(
+                discuss::pr::GithubPrUrl::parse("https://github.com/codesoda/discuss-cli/pull/61")
+                    .unwrap(),
+                "secret".into(),
+            )
+    }))
     .await;
     assert_rejected_without_effects(
         &s,

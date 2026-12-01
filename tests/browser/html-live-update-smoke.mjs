@@ -103,7 +103,20 @@ async function waitForState(predicate, description) {
   throw new Error(`Timed out waiting for API state: ${description}`);
 }
 const frameText = label => `document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === ${JSON.stringify(label)}`;
-const detached = id => `document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]')?.classList.contains('orphaned')`;
+const cardState = (id, orphaned) => `(() => {
+  const card = document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]');
+  return !!card && card.classList.contains('orphaned') === ${orphaned};
+})()`;
+const attached = id => cardState(id, false);
+const detached = id => cardState(id, true);
+const eventSourceHook = `
+  window.EventSource = class SmokeEventSource extends EventSource {
+    constructor(url, options) {
+      super(url, options);
+      if (url.includes('/api/events?client=page')) window.__smokeEventSource = this;
+    }
+  };
+`;
 const online = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
 const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
 let secondTarget;
@@ -118,14 +131,7 @@ try {
   await first.send('Network.enable');
   // CDP offline does not necessarily close an already-open EventSource. Force
   // its normal error/reconnect path so these events really are missed.
-  await first.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    window.EventSource = class SmokeEventSource extends EventSource {
-      constructor(url, options) {
-        super(url, options);
-        if (url.includes('/api/events?client=page')) window.__smokeEventSource = this;
-      }
-    };
-  ` });
+  await first.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSourceHook });
   await first.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
   await first.send('Page.navigate', { url: discussUrl });
   await first.waitFor(`!!document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')`, 'initial prototype');
@@ -147,12 +153,12 @@ try {
   for (const label of ['First push', 'Second push', 'Final push']) await api('/api/source', { fileId: 'f-1', html: html(label) });
   await first.waitFor(frameText('Final push'), 'last of three rapid pushes');
   assert.equal(await first.evaluate(`document.querySelector('.html-review').__smokeIdentity === true && location.href === ${JSON.stringify(startingUrl)}`), true, 'wrapper and top page remain mounted');
-  await first.waitFor(`!${detached(id)}`, 'thread attached after rapid pushes');
+  await first.waitFor(attached(id), 'thread attached after rapid pushes');
   await api('/api/source', { fileId: 'f-1', html: html('', false) });
   await first.waitFor(detached(id), 'removed target detached in DOM');
   assert.equal((await waitForState(s => s.threads[0]?.orphaned, 'server detachment')).threads[0].orphaned, true);
   await api('/api/source', { fileId: 'f-1', html: html('Restored') });
-  await first.waitFor(`!${detached(id)} && ${frameText('Restored')}`, 'restored target reattached in DOM');
+  await first.waitFor(`${attached(id)} && ${frameText('Restored')}`, 'restored target reattached in DOM');
   await waitForState(s => s.threads[0] && !s.threads[0].orphaned, 'server reattachment');
   console.log('PASS rapid updates, wrapper identity, detach and reattach');
 
@@ -169,11 +175,10 @@ try {
   assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor textarea').value`), '', 'normal reselection must not carry text');
   await first.click(await first.framePoint('h1'));
   await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Heading only'`, 'heading draft kept on its own element');
-  await first.evaluate(`(() => {
-    const input = document.querySelector('.html-thread-editor textarea');
-    input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
+  const headingDraft = await waitForState(s => Object.values(s.drafts?.newThread || {})
+    .some(draft => draft?.text === 'Heading only'), 'heading draft saved');
+  const headingDraftKey = Object.entries(headingDraft.drafts.newThread)
+    .find(([, draft]) => draft?.text === 'Heading only')[0];
 
   await first.click(await first.framePoint('[data-test="buy-team"]'));
   await first.waitFor(`document.querySelector('.html-thread-editor .anchor-ref')?.textContent.includes('button')`, 'second editor');
@@ -182,15 +187,20 @@ try {
     input.value = 'Keep this across an update';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await api('/api/source', { fileId: 'f-1', html: html('', false) });
+  await api('/api/source', { fileId: 'f-1', html: html('Restored', false) });
   await first.waitFor(`document.querySelector('.html-thread-editor .prototype-selection-status')?.textContent.includes('Element is gone')`, 'missing editor anchor checked');
   assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor .save').disabled && document.querySelector('.html-thread-editor textarea').value === 'Keep this across an update'`), true);
   await first.click(await first.center('.html-thread-editor .save'));
   assert.equal((await state()).threads.length, 1, 'disabled Save must not create a thread');
   await first.click(await first.framePoint('h1'));
-  await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Keep this across an update'`, 'draft carried to new element');
-  await waitForState(s => Object.values(s.drafts?.newThread || {})
-    .filter(draft => draft?.text === 'Keep this across an update').length === 1, 'moved text kept as one draft');
+  const joinedDraft = 'Heading only\n\nKeep this across an update';
+  try {
+    await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === ${JSON.stringify(joinedDraft)}`, 'own heading draft precedes carried text');
+  } catch (error) {
+    throw new Error(`${error.message}; textarea=${JSON.stringify(await first.evaluate(`document.querySelector('.html-thread-editor textarea')?.value`))}; drafts=${JSON.stringify((await state()).drafts?.newThread)}`);
+  }
+  await waitForState(s => Object.entries(s.drafts?.newThread || {}).length === 1
+    && s.drafts.newThread[headingDraftKey]?.text === joinedDraft, 'joined draft saved for heading with no button draft');
   await first.click(await first.center('.html-thread-editor .cancel'));
   console.log('PASS editor gating, unsent text and re-selection');
 
@@ -267,7 +277,7 @@ try {
 
   const browserVersion = await (await fetch(`${cdpUrl}/json/version`)).json();
   browser = await connect(browserVersion.webSocketDebuggerUrl);
-  secondTarget = (await browser.send('Target.createTarget', { url: discussUrl })).targetId;
+  secondTarget = (await browser.send('Target.createTarget', { url: 'about:blank' })).targetId;
   let secondInfo;
   for (let i = 0; i < 50 && !secondInfo; i++) {
     secondInfo = (await (await fetch(`${cdpUrl}/json`)).json()).find(item => item.id === secondTarget);
@@ -278,33 +288,60 @@ try {
   await second.send('Runtime.enable');
   await second.send('Page.enable');
   await second.send('Network.enable');
+  await second.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSourceHook });
   await second.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await second.send('Page.navigate', { url: discussUrl });
   await second.waitFor(frameText('Updated while inactive'), 'second tab initial version');
+  await second.waitFor(`!!window.__smokeEventSource?.onerror`, 'second tab event stream');
   const oldVersion = await second.evaluate(`document.querySelector('.prototype-frame').contentDocument.querySelector('script[src*="discuss-inspect"]').dataset.discussSourceVersion`);
   await second.send('Network.emulateNetworkConditions', offline);
+  await second.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
   try {
     await browser.send('Target.activateTarget', { targetId: target.id });
     await api('/api/source', { fileId: 'f-1', html: html('Missing in second tab', false) });
     await first.waitFor(detached(id), 'first tab detects detachment');
     await waitForState(s => s.threads[0]?.orphaned === true, 'first tab server detachment');
     await api('/api/source', { fileId: 'f-1', html: html('Latest restored') });
-    await first.waitFor(`!${detached(id)} && ${frameText('Latest restored')}`, 'first tab latest document');
+    await first.waitFor(`${attached(id)} && ${frameText('Latest restored')}`, 'first tab latest document');
     await waitForState(s => s.threads[0] && !s.threads[0].orphaned, 'latest server attachment');
+    // The old iframe reports the wrong detached set. Verify it is still a real,
+    // same-origin document before submitting that stale report while offline.
+    const latestVersion = (await state()).fileSourceVersions['f-1'];
+    const oldFrame = await second.evaluate(`(() => {
+      const frame = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      const doc = frame?.contentDocument;
+      return { origin: doc?.location.origin,
+        version: doc?.querySelector('script[src*="discuss-inspect"]')?.dataset.discussSourceVersion,
+        heading: doc?.querySelector('h1')?.textContent };
+    })()`);
+    assert.equal(oldFrame.origin, new URL(discussUrl).origin, 'stale frame is same-origin, not a chrome-error page');
+    assert.equal(oldFrame.heading, 'Updated while inactive', 'stale frame still has the older HTML');
+    assert.equal(Number(oldFrame.version), Number(oldVersion), 'stale frame still has its original version');
+    assert.ok(Number(oldFrame.version) < latestVersion, 'stale frame document predates the server version');
+    const staleResponse = await fetch(`${discussUrl}/api/anchors/resolve`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: 'f-1', sourceVersion: Number(oldFrame.version), detachedThreadIds: [id] }),
+    });
+    assert.equal(staleResponse.status, 409, 'server rejects the stale tab version');
+    await second.evaluate(`document.querySelector('.prototype-frame').contentWindow.eval(${JSON.stringify(`parent.postMessage({type: 'discuss:anchors-resolved', sourceVersion: ${Number(oldVersion)}, detached: [${JSON.stringify(id)}]}, location.origin)`)})`);
   } finally {
     await second.send('Network.emulateNetworkConditions', online);
   }
-  // The old iframe reports the wrong detached set. Its sourceVersion must not
-  // be allowed to undo the result of the newest document, even across tabs.
-  const latestVersion = (await state()).fileSourceVersions['f-1'];
-  assert.ok(Number(oldVersion) < latestVersion, 'second tab has an older document');
-  const staleResponse = await fetch(`${discussUrl}/api/anchors/resolve`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fileId: 'f-1', sourceVersion: Number(oldVersion), detachedThreadIds: [id] }),
-  });
-  assert.equal(staleResponse.status, 409, 'server rejects the stale tab version');
-  await second.evaluate(`document.querySelector('.prototype-frame').contentWindow.eval(${JSON.stringify(`parent.postMessage({type: 'discuss:anchors-resolved', sourceVersion: ${Number(oldVersion)}, detached: [${JSON.stringify(id)}]}, location.origin)`)})`);
+  // The inspector resolves anchors in requestAnimationFrame, which Chrome
+  // pauses in background tabs. Bring the second tab forward, as a reviewer
+  // looking at it would, so its reloaded frame reports anchors.
+  await browser.send('Target.activateTarget', { targetId: secondTarget });
   await second.waitFor(frameText('Latest restored'), 'second tab catches up', 250);
-  await second.waitFor(`!${detached(id)}`, 'second tab latest attached state', 250);
+  try {
+    await second.waitFor(attached(id), 'second tab latest attached state', 250);
+  } catch (error) {
+    const details = await second.evaluate(`(() => ({
+      cards: [...document.querySelectorAll('.element-thread')].map(card => ({ id: card.dataset.threadId, orphaned: card.classList.contains('orphaned') })),
+      activeFile: document.querySelector('.file-item.active')?.dataset.fileId,
+      heading: document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent,
+    }))()`);
+    throw new Error(`${error.message}; secondTab=${JSON.stringify(details)}; serverThreads=${JSON.stringify((await state()).threads)}`);
+  }
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.notEqual((await state()).threads[0].orphaned, true, 'stale tab must not overwrite latest anchor state');
   assert.deepEqual(runtimeErrors, [], 'no Runtime.exceptionThrown in either tab');

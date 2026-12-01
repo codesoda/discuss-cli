@@ -83,6 +83,21 @@ try {
   await page.send('Page.enable');
   await page.send('Network.enable');
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      const url = args[0] instanceof Request ? args[0].url : args[0];
+      if (new URL(url, location.href).pathname === '/api/state' && response.ok) {
+        const originalJson = response.json.bind(response);
+        response.json = async () => {
+          const snapshot = await originalJson();
+          // Let the page consume this snapshot before exposing its version to the test.
+          setTimeout(() => { window.__smokeSourceVersion = snapshot.sourceVersion; }, 0);
+          return snapshot;
+        };
+      }
+      return response;
+    };
     window.EventSource = class SmokeEventSource extends EventSource {
       constructor(url, options) {
         super(url, options);
@@ -156,8 +171,7 @@ try {
     await page.send('Network.emulateNetworkConditions', online);
   }
   await page.waitFor(`window.__smokeSyncs >= 2 && window.__smokeEventSource?.readyState === 1`, 'reconnected stream.sync');
-  // Let the asynchronous /api/state reconciliation consume the sync before Save.
-  await new Promise(resolve => setTimeout(resolve, 300));
+  await page.waitFor(`window.__smokeSourceVersion === ${(await state()).sourceVersion}`, 'missed HTML source version reconciled');
   await comment('After missed HTML push', 2);
   console.log('PASS Markdown comment after missed HTML push and stream.sync (200)');
 

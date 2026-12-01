@@ -19,6 +19,7 @@ use crate::sse::BroadcastEvent;
 use crate::state::{File, FileId, FileKind, FileMeta};
 
 pub(super) const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
+const ADD_FILE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,19 +49,32 @@ pub(super) async fn post_api_files(
         );
     }
     let roots = app_state.html_roots.clone();
-    let (path, content) =
-        match tokio::task::spawn_blocking(move || read_contained_html(&request.path, &roots)).await
-        {
-            Ok(Ok(read)) => read,
-            Ok(Err(response)) => return *response,
-            Err(_) => {
-                return api_error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "HTML file read task failed",
-                );
-            }
-        };
+    // If the path is swapped for a FIFO after the regular-file check, open()
+    // can block. Bound the request so the caller always gets an answer; only
+    // the one blocking-pool thread waits on such a pipe.
+    let read = tokio::time::timeout(
+        ADD_FILE_READ_TIMEOUT,
+        tokio::task::spawn_blocking(move || read_contained_html(&request.path, &roots)),
+    )
+    .await;
+    let (path, content) = match read {
+        Ok(Ok(Ok(read))) => read,
+        Ok(Ok(Err(response))) => return *response,
+        Ok(Err(_)) => {
+            return api_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "HTML file read task failed",
+            );
+        }
+        Err(_) => {
+            return api_error_response(
+                StatusCode::BAD_REQUEST,
+                "validation_error",
+                "timed out reading HTML file",
+            );
+        }
+    };
     let canonical_path = path.clone();
     let path = path.to_string_lossy().into_owned();
     let file = {
@@ -163,7 +177,9 @@ fn read_contained_html(
     if !contained(&path) {
         return Err(reject("file must be an HTML file inside a startup root"));
     }
-    // Refuse non-regular files before opening, so a FIFO cannot block open().
+    // Refuse non-regular files before opening, so a FIFO already at this path
+    // cannot block open(). A swap after this check is bounded by the caller's
+    // timeout, and the opened handle is checked again below.
     match std::fs::metadata(&path) {
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Err(reject("HTML file must be a regular file")),
@@ -388,7 +404,8 @@ fn prepare_html(source: &str, base_href: &str, version: u64) -> String {
     }
 
     let script = format!(
-        "<script src=\"/assets/discuss-inspect.js?v=6\" data-discuss-source-version=\"{version}\"></script>"
+        "<script src=\"{}\" data-discuss-source-version=\"{version}\"></script>",
+        crate::assets::DISCUSS_INSPECT_PATH
     );
     let lower = html.to_ascii_lowercase();
     if let Some(body_end) = lower.rfind("</body>") {

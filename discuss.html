@@ -7736,7 +7736,10 @@
     const existingDraft = getNewThreadDraft(loadState(), draftAnchor, draftAnchor, fileId);
     if (existingDraft && existingDraft.text) textarea.value = existingDraft.text;
     if (carriedFrom) {
-      textarea.value = carriedText;
+      // Keep the re-selected element's own unsent draft: join, never replace.
+      const ownText = existingDraft?.text && existingDraft.text.trim() ? existingDraft.text : '';
+      const movedText = ownText && ownText !== carriedText ? `${ownText}\n\n${carriedText}` : carriedText;
+      textarea.value = movedText;
       // The text moved; drop the old element's copy only once the new one is
       // saved, so a failed write never leaves the server with no copy.
       const clearOrigin = () => {
@@ -7745,9 +7748,9 @@
         setNewThreadDraft(carriedFrom.anchor, carriedFrom.anchor, '', carriedFrom.fileId || fileId)
           .catch(error => console.error('Failed to clear moved element-thread draft:', error));
       };
-      setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).then(clearOrigin, () =>
+      setNewThreadDraft(draftAnchor, draftAnchor, movedText, fileId).then(clearOrigin, () =>
         showDraftMutationError(editor, "couldn't save draft — retry?", () =>
-          setNewThreadDraft(draftAnchor, draftAnchor, carriedText, fileId).then(clearOrigin)));
+          setNewThreadDraft(draftAnchor, draftAnchor, movedText, fileId).then(clearOrigin)));
     }
     const selectedVersion = Number(selection.sourceVersion);
     const knownVersion = appliedSourceVersions.get(fileId) || 0;

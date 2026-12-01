@@ -1,6 +1,10 @@
 pub const MERMAID_JS: &str = include_str!("../assets/mermaid.min.js");
 pub const MERMAID_SHIM_JS: &str = include_str!("../assets/mermaid-shim.js");
 pub const DISCUSS_INSPECT_JS: &str = include_str!("../assets/discuss-inspect.js");
+/// Cache-busted inspector URL path. Every page that injects the inspector
+/// (static prototypes and the live proxy) uses this one value; bump it when
+/// `assets/discuss-inspect.js` changes.
+pub const DISCUSS_INSPECT_PATH: &str = "/assets/discuss-inspect.js?v=6";
 
 pub fn mermaid_js() -> &'static str {
     MERMAID_JS
