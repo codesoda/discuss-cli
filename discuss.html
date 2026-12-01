@@ -1353,8 +1353,9 @@
     text-align: center;
   }
   #doc-content pre.mermaid-block svg { max-width: 100%; height: auto; }
-  /* Wide markdown images shrink to the doc column instead of being clipped. */
-  #doc-content img { max-width: 100%; height: auto; }
+  /* Wide markdown images shrink to the doc column instead of being clipped.
+     Image review images are excluded: the .image-review rule below owns their sizing. */
+  #doc-content img:not(.image-review img) { max-width: 100%; height: auto; }
   #doc-content .mermaid-error {
     margin: 6px 0 14px;
     padding: 8px 12px;
@@ -1524,7 +1525,9 @@
     margin-top: 12px;
   }
 
-  /* --- Image review pins --- */
+  /* --- Image review pins ---
+     This block alone sizes image review images; the markdown image rule
+     (#doc-content img:not(.image-review img)) excludes them so pin geometry has one owner. */
   #doc-content .image-review {
     position: relative;
     display: inline-block;

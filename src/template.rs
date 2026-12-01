@@ -717,14 +717,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_template_fits_markdown_images_to_doc_column() {
-        let page = render_page("<p>Doc</p>", r#"{"threads":[]}"#, "[]", None);
-
-        assert!(page.contains("#doc-content img { max-width: 100%; height: auto; }"));
-        assert!(page.contains("#doc-content .image-review img {"));
-    }
-
-    #[test]
     fn bundled_template_sends_thread_mutations_to_rest_api() {
         let page = render_page("<p>Doc</p>", r#"{"threads":[]}"#, "[]", None);
 

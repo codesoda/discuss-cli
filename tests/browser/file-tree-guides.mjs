@@ -158,9 +158,23 @@ try {
   // Image review keeps its own sizing, and the pin layer still covers exactly the image.
   await page.evaluate(src => {
     document.getElementById('doc-content').innerHTML =
-      `<div class="image-review"><img src="${src}" alt="review"><div class="pin-layer"></div></div>`;
+      `<div class="image-review"><img src="${src}" alt="review"><div class="pin-layer"></div></div>` +
+      `<p><img id="markdown-image" src="${src}" alt="markdown"></p>`;
   }, wide);
-  await page.waitForFunction(() => document.images[0].complete && document.images[0].naturalWidth > 0);
+  await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
+  const ownership = await page.evaluate(() => {
+    // The rules that set max-width on doc images; only the .image-review rule may match the review image.
+    const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+      .filter(rule => rule.selectorText && rule.selectorText.includes('#doc-content') &&
+        rule.selectorText.includes('img') && rule.style.maxWidth);
+    const owners = image => rules.filter(rule => image.matches(rule.selectorText)).map(rule => rule.selectorText);
+    return {
+      review: owners(document.querySelector('.image-review img')),
+      markdown: owners(document.getElementById('markdown-image')),
+    };
+  });
+  assert.deepEqual(ownership.review, ['#doc-content .image-review img'], `only the image review rule sizes review images: ${JSON.stringify(ownership)}`);
+  assert.equal(ownership.markdown.length, 1, `exactly one rule sizes markdown images: ${JSON.stringify(ownership)}`);
   const review = await page.evaluate(() => {
     const doc = document.getElementById('doc-content');
     const image = doc.querySelector('.image-review img').getBoundingClientRect();
