@@ -6,9 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-01
+
 ### Added
 
+- **Comment on a region of an image** — drag on an image to select a rectangle, or focus the image and press **R** to select one with the arrow keys and **Enter**. Region threads carry `imageAnchor: {xPct, yPct, xEndPct, yEndPct}` in basis points, and their breadcrumb reads `region N from X%,Y% to X%,Y%`. Point pins and existing `{xPct, yPct}` anchors work as before.
+
 - **Update HTML prototypes without restarting** — save a changed prototype, then push it into the open session with `POST /api/source`; its iframe reloads and element threads detach or reattach as needed. `POST /api/files` adds another HTML file from the original prototype's directory or a subfolder for side-by-side review. Per-file source versions reject stale anchor reports and thread creation. Closes [#61](https://github.com/codesoda/discuss-cli/issues/61).
+
+### Changed
+
+- **Review controls sit next to the document** — a gear beside Discuss opens Settings for appearance, **Collapsible sections** (replaces the old "Fold sections" switch in the theme menu) and **Review changes before applying**. The content pane's mode menu shows **Comment / Edit** for Markdown and **Comment / Interact** for prototypes and live apps, with **Request rewrite…** under the Markdown modes. A pencil beside each Markdown block edits that one block. **Expand all / Collapse all threads** moved to the top of the resolved-count dropdown, and `discuss demo` picks its scenario from a separate Demo mode bar.
+
+- **Clearer agent status** — the header shows agent status in place of draft and open counts while the agent works. Unanswered comments read "Waiting for agent"; "Agent thinking" and "Agent replying" show only when the agent reports them.
 
 ### Fixed
 
