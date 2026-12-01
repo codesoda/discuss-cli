@@ -2,7 +2,7 @@
 // Checks the production file-tree, diff-marker and doc-image CSS against rendered geometry.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { launchBrowser } from './fixtures/launch-browser.mjs';
 
 const html = readFileSync(new URL('../../discuss.html', import.meta.url), 'utf8');
@@ -11,10 +11,14 @@ const html = readFileSync(new URL('../../discuss.html', import.meta.url), 'utf8'
 const styles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n');
 assert.ok(styles.length > 0, 'production stylesheet is present');
 
+// One Chromium for the whole file; each test opens and closes its own page.
+let browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser?.close(); });
+
 test('folder guides track summaries and diff markers remain visible in the gutter', async () => {
-const browser = await launchBrowser();
+const page = await browser.newPage();
 try {
-  const page = await browser.newPage();
   await page.setContent(`<style>:root { --line: #000; --left-gutter: 44px; } body { margin: 0; } ${styles}</style>
     <body class="diff-file multi-file">
     <div class="workspace" id="workspace"><div class="workspace-grid" id="workspace-grid">
@@ -79,7 +83,7 @@ try {
   assert.equal(await page.locator('#last-summary').evaluate(summary =>
     getComputedStyle(summary).display), 'none', 'collapsed sidebar hides summaries and their guides');
 } finally {
-  await browser.close();
+  await page.close();
 }
 });
 
@@ -88,9 +92,8 @@ const svgImage = (width, height) => `data:image/svg+xml,${encodeURIComponent(
 )}`;
 
 test('markdown images fit the doc column without changing image review geometry', async () => {
-const browser = await launchBrowser();
+const page = await browser.newPage();
 try {
-  const page = await browser.newPage();
   const wide = svgImage(2400, 600);
   const small = svgImage(100, 50);
   await page.setContent(`<style>:root { --left-gutter: 44px; } body { margin: 0; } ${styles}</style>
@@ -190,6 +193,6 @@ try {
     assert.ok(Math.abs(review.image[key] - review.layer[key]) < 0.5, `pin layer ${key} matches image: ${JSON.stringify(review)}`);
   }
 } finally {
-  await browser.close();
+  await page.close();
 }
 });
