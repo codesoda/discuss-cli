@@ -162,12 +162,12 @@ try {
       `<p><img id="markdown-image" src="${src}" alt="markdown"></p>`;
   }, wide);
   await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
-  // Assert the resolved outcome for each image type rather than which rule produced it.
+  // Assert the resolved style for each image type rather than which rule produced it.
+  // Column-fit geometry is checked by measure() above and the pin-layer block below.
   const sizing = await page.evaluate(() => {
-    const docWidth = document.getElementById('doc-content').clientWidth;
     const describe = image => {
       const style = getComputedStyle(image);
-      return { maxWidth: style.maxWidth, display: style.display, width: image.getBoundingClientRect().width, docWidth };
+      return { maxWidth: style.maxWidth, display: style.display };
     };
     return {
       review: describe(document.querySelector('.image-review img')),
@@ -176,7 +176,6 @@ try {
   });
   for (const [name, image] of Object.entries(sizing)) {
     assert.equal(image.maxWidth, '100%', `${name} image is capped at the column: ${JSON.stringify(sizing)}`);
-    assert.ok(image.width <= image.docWidth + 0.5, `${name} image fits the column: ${JSON.stringify(sizing)}`);
   }
   assert.equal(sizing.review.display, 'block', `review image keeps its block layout for pins: ${JSON.stringify(sizing)}`);
   assert.equal(sizing.markdown.display, 'inline', `markdown image stays inline: ${JSON.stringify(sizing)}`);
