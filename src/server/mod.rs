@@ -57,7 +57,7 @@ use drafts::{
     delete_api_drafts_followup, delete_api_drafts_new_thread, post_api_drafts_followup,
     post_api_drafts_new_thread,
 };
-use files::{get_html_asset, get_html_file};
+use files::{MAX_HTML_BYTES, get_html_asset, get_html_file, post_api_files};
 use pages::{
     get_api_events, get_api_file_raw, get_api_state, get_api_version, get_discuss_inspect_js,
     get_mermaid_js, get_mermaid_shim_js, get_root, post_api_heartbeat,
@@ -251,7 +251,11 @@ fn build_router(app_state: AppState) -> Router {
             "/api/drafts/followup",
             post(post_api_drafts_followup).delete(delete_api_drafts_followup),
         )
-        .route("/api/source", post(post_api_source))
+        .route(
+            "/api/source",
+            post(post_api_source).layer(DefaultBodyLimit::max(MAX_HTML_BYTES)),
+        )
+        .route("/api/files", post(post_api_files))
         .route(
             "/api/blocks/{anchor_idx}",
             get(get_api_block).patch(patch_api_block),

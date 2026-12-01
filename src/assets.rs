@@ -1,6 +1,25 @@
 pub const MERMAID_JS: &str = include_str!("../assets/mermaid.min.js");
 pub const MERMAID_SHIM_JS: &str = include_str!("../assets/mermaid-shim.js");
 pub const DISCUSS_INSPECT_JS: &str = include_str!("../assets/discuss-inspect.js");
+/// Cache-busted inspector URL path. Every page that injects the inspector
+/// (static prototypes and the live proxy) uses this one value; bump it when
+/// `assets/discuss-inspect.js` changes.
+pub const DISCUSS_INSPECT_PATH: &str = "/assets/discuss-inspect.js?v=6";
+
+/// Insert the inspector `<script>` before the last `</body>`, or append it
+/// when there is none. Static prototypes and the live proxy both inject
+/// through here so the tag and placement rules stay identical. `origin` is
+/// prefixed to the script URL (empty for same-origin pages); `attributes` are
+/// already-escaped `name="value"` pairs.
+pub(crate) fn inject_inspector_script(html: &mut String, origin: &str, attributes: &str) {
+    let script = format!("<script src=\"{origin}{DISCUSS_INSPECT_PATH}\" {attributes}></script>");
+    let lower = html.to_ascii_lowercase();
+    if let Some(body_end) = lower.rfind("</body>") {
+        html.insert_str(body_end, &script);
+    } else {
+        html.push_str(&script);
+    }
+}
 
 pub fn mermaid_js() -> &'static str {
     MERMAID_JS

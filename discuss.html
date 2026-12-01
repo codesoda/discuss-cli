@@ -2682,6 +2682,8 @@
   let discussFiles = [];
   let activeFileId = DEFAULT_FILE_ID;
   const htmlFrameWrappers = new Map();
+  const htmlFrameVersions = new Map();
+  const staleHtmlFrames = new Set();
   let inspectOn = false;
   const lastDetachedByFile = new Map();
   const pendingDetachedByFile = new Map();
@@ -2732,6 +2734,7 @@
       sourceVersion: 0,
       reviewRevision: 0,
       files: [],
+      fileSourceVersions: {},
       verdictConfig: null,
       prSession: null,
       demoScenarios: [],
@@ -2753,6 +2756,8 @@
     const reviewRevision = Number(raw.reviewRevision);
     state.reviewRevision = Number.isSafeInteger(reviewRevision) && reviewRevision >= 0 ? reviewRevision : 0;
     state.files = normalizeFilesList(raw.files);
+    state.fileSourceVersions = raw.fileSourceVersions && typeof raw.fileSourceVersions === 'object'
+      ? raw.fileSourceVersions : {};
     state.verdictConfig = normalizeVerdictConfig(raw.verdictConfig);
     state.prSession = normalizePrSession(raw.prSession);
     state.demoScenarios = Array.isArray(raw.demoScenarios)
@@ -3066,6 +3071,7 @@
     'draft.updated',
     'draft.cleared',
     'source.updated',
+    'file.added',
     'anchors.resolved',
     'pr.imported',
     'pr.file.viewed',
@@ -3134,8 +3140,36 @@
     else applyRevisionedReviewEvent(kind, payload);
   }
   function adoptReviewSnapshot(snapshot) {
+    adoptFileList(snapshot.files);
+    for (const [fileId, rawVersion] of Object.entries(snapshot.fileSourceVersions || {})) {
+      if (!isHtmlFile(fileId)) continue;
+      const version = Number(rawVersion);
+      if (!Number.isSafeInteger(version) || version < 0) continue;
+      // Reload only when this snapshot reveals a newer version, or the frame
+      // reported an older one. A frame that has not reported yet was loaded at
+      // the version already known, so the first sync must not reload it.
+      if (version > (appliedSourceVersions.get(fileId) || 0)) {
+        appliedSourceVersions.set(fileId, version);
+        lastDetachedByFile.delete(fileId);
+        pendingDetachedByFile.delete(fileId);
+        markHtmlFrameStale(fileId);
+      } else if (htmlFrameVersions.has(fileId) && htmlFrameVersions.get(fileId) < version) {
+        markHtmlFrameStale(fileId);
+      }
+    }
     const local = loadState();
     const next = cloneState(local);
+    // Adopt the shared source counter only when every non-HTML file is
+    // current here: then any gap came from HTML pushes recovered above, and a
+    // missed Markdown update still keeps its stale check.
+    const snapshotSourceVersion = Number(snapshot.sourceVersion);
+    if (Number.isSafeInteger(snapshotSourceVersion)
+      && snapshotSourceVersion > (local.sourceVersion || 0)
+      && snapshot.fileSourceVersions && typeof snapshot.fileSourceVersions === 'object'
+      && discussFiles.every(file => isHtmlFile(String(file.id))
+        || Number(snapshot.fileSourceVersions[file.id]) <= (appliedSourceVersions.get(String(file.id)) || 0))) {
+      next.sourceVersion = snapshotSourceVersion;
+    }
     const preserveAnchors = threads => {
       const known = new Map(threads.map(thread => [String(thread.id), thread]));
       return snapshot.threads.map(thread => {
@@ -3425,6 +3459,9 @@
       case 'source.updated':
         applySourceUpdatedEvent(payload);
         break;
+      case 'file.added':
+        adoptFileList([payload.file]);
+        break;
       case 'source.save_failed':
         showNoticeToast(
           payload && payload.reason === 'external_change'
@@ -3616,18 +3653,36 @@
 
   function applySourceUpdatedEvent(payload) {
     if (!payload || typeof payload.renderedHtml !== 'string') return;
-    const doc = document.getElementById('doc-content');
-    if (!doc) return;
     // A block-edit PATCH response and its SSE broadcast both land here; the
     // second delivery of the same version is a no-op.
     const incomingVersion = parseInt(payload.sourceVersion, 10);
     const updatedFileId = payload.fileId ? String(payload.fileId) : DEFAULT_FILE_ID;
+    if (payload.kind === 'html' && !Number.isSafeInteger(incomingVersion)) return;
     if (Number.isFinite(incomingVersion)) {
       if (incomingVersion <= (appliedSourceVersions.get(updatedFileId) || 0)) return;
       appliedSourceVersions.set(updatedFileId, incomingVersion);
       const proposal = proposalsByFile.get(updatedFileId);
       if (proposal && incomingVersion > proposal.baseVersion) proposal.stale = true;
     }
+    if (payload.kind === 'html' && !isHtmlFile(updatedFileId)) {
+      requestReviewReconcile();
+      return;
+    }
+    if (isHtmlFile(updatedFileId)) {
+      lastDetachedByFile.delete(updatedFileId);
+      pendingDetachedByFile.delete(updatedFileId);
+      // The push bumped the shared counter that Markdown and image threads
+      // are checked against; advance it as the Markdown branch below does.
+      if (Number.isSafeInteger(incomingVersion) && incomingVersion > (loadState().sourceVersion || 0)) {
+        const next = cloneState(loadState());
+        next.sourceVersion = incomingVersion;
+        setCurrentState(next);
+      }
+      markHtmlFrameStale(updatedFileId);
+      return;
+    }
+    const doc = document.getElementById('doc-content');
+    if (!doc) return;
     // Keep the pre-rendered copy fresh so switching to this file later shows
     // the updated content.
     renderedFileHtml.set(updatedFileId, payload.renderedHtml);
@@ -4809,6 +4864,32 @@
       });
   }
 
+  function adoptFileList(files) {
+    if (!Array.isArray(files)) return;
+    const known = new Set(discussFiles.map(file => String(file.id)));
+    let added = false;
+    normalizeFilesList(files).forEach(file => {
+      if (known.has(file.id) || file.kind !== 'html') return;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'html-review';
+      wrapper.dataset.fileId = file.id;
+      wrapper.hidden = true;
+      const frame = document.createElement('iframe');
+      frame.className = 'prototype-frame';
+      frame.src = `/files/${encodeURIComponent(file.id)}`;
+      frame.title = `HTML prototype: ${file.path}`;
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      wrapper.appendChild(frame);
+      document.getElementById('html-frames')?.appendChild(wrapper);
+      htmlFrameWrappers.set(file.id, wrapper);
+      renderedFileHtml.set(file.id, '');
+      discussFiles.push(file);
+      known.add(file.id);
+      added = true;
+    });
+    if (added) initFileSidebar();
+  }
+
   function initFileSidebar() {
     const nav = document.getElementById('file-sidebar');
     if (!nav) return;
@@ -5208,6 +5289,47 @@
     framesHost.appendChild(wrapper);
   }
 
+  function reloadHtmlFrame(fileId) {
+    const frame = htmlFrameWrappers.get(fileId)?.querySelector('.prototype-frame');
+    if (!frame || frame.hasAttribute('data-live-review')) return;
+    const version = appliedSourceVersions.get(fileId) || 0;
+    const token = String(version);
+    // Skip a duplicate request while that load is in flight or after it
+    // succeeded. Allow a retry once it finished without reporting this
+    // version (for example, the request failed while the network was down).
+    if ((htmlFrameVersions.get(fileId) ?? -1) >= version) {
+      // Already showing this version: nothing to reload, so clear the flag
+      // and confirm an open editor's selection directly.
+      staleHtmlFrames.delete(fileId);
+      if (fileId === activeFileId && newThreadEditor?.classList.contains('html-thread-editor')
+        && activeNewThreadDraft?.elementAnchor) {
+        postToPrototype('discuss:check-anchor', { anchor: activeNewThreadDraft.elementAnchor });
+      }
+      return;
+    }
+    if (frame.dataset.requestedVersion === token && frame.dataset.requestSettled !== token) return;
+    frame.dataset.requestedVersion = token;
+    delete frame.dataset.requestSettled;
+    frame.addEventListener('load', () => {
+      if (frame.dataset.requestedVersion === token) frame.dataset.requestSettled = token;
+    }, { once: true });
+    frame.src = `/files/${encodeURIComponent(fileId)}?v=${version}`;
+    staleHtmlFrames.delete(fileId);
+  }
+
+  function markHtmlFrameStale(fileId) {
+    staleHtmlFrames.add(fileId);
+    if (fileId === activeFileId) {
+      const editor = newThreadEditor;
+      if (editor?.classList.contains('html-thread-editor')) {
+        editor.dataset.carry = '1';
+        editor.querySelector('.save').disabled = true;
+        editor.querySelector('.prototype-selection-status').textContent = 'Prototype updated — checking selection…';
+      }
+      reloadHtmlFrame(fileId);
+    }
+  }
+
   function mountFile(doc, fileId) {
     const framesHost = document.getElementById('html-frames');
     if (isHtmlFile(fileId)) {
@@ -5223,6 +5345,7 @@
         }
       }
       htmlFrameWrappers.forEach((item, id) => { item.hidden = id !== fileId; });
+      if (staleHtmlFrames.has(fileId)) reloadHtmlFrame(fileId);
       doc.replaceChildren();
       return;
     }
@@ -5244,7 +5367,22 @@
     if (!frame || !origin || event.source !== frame.contentWindow || event.origin !== origin) return;
     const message = event.data;
     if (!message || typeof message.type !== 'string' || !message.type.startsWith('discuss:')) return;
+    const messageVersion = Number(message.sourceVersion);
+    const hasVersion = message.sourceVersion != null && Number.isSafeInteger(messageVersion);
+    if (hasVersion && messageVersion < (appliedSourceVersions.get(activeFileId) || 0)) return;
     if (message.type === 'discuss:ready') {
+      if (hasVersion) {
+        htmlFrameVersions.set(activeFileId, messageVersion);
+        // The served document carries the server's current version, so it is
+        // safe to learn from (a runtime-added file starts with none known).
+        if (messageVersion > (appliedSourceVersions.get(activeFileId) || 0)) {
+          appliedSourceVersions.set(activeFileId, messageVersion);
+        }
+        if (messageVersion >= (appliedSourceVersions.get(activeFileId) || 0)) staleHtmlFrames.delete(activeFileId);
+      }
+      if (newThreadEditor?.classList.contains('html-thread-editor') && activeNewThreadDraft?.elementAnchor) {
+        postToPrototype('discuss:check-anchor', { anchor: activeNewThreadDraft.elementAnchor });
+      }
       reflectLiveRoute(message.route);
       postToPrototype('discuss:set-inspect', { on: inspectOn });
       syncHtmlAnchors();
@@ -5260,13 +5398,28 @@
       }
     } else if (message.type === 'discuss:element-selected') {
       openHtmlThreadEditor(message);
+    } else if (message.type === 'discuss:anchor-checked') {
+      const editor = newThreadEditor;
+      if (!editor?.classList.contains('html-thread-editor') || !hasVersion) return;
+      const save = editor.querySelector('.save');
+      const status = editor.querySelector('.prototype-selection-status');
+      if (message.found) {
+        editor.dataset.sourceVersion = String(messageVersion);
+        delete editor.dataset.carry;
+        save.disabled = false;
+        status.textContent = '';
+      } else {
+        editor.dataset.carry = '1';
+        save.disabled = true;
+        status.textContent = 'Element is gone — select it again';
+      }
     } else if (message.type === 'discuss:marker-clicked') {
       const thread = document.querySelector(`.thread[data-thread-id="${CSS.escape(String(message.threadId))}"]`);
       if (thread) openThread(thread);
     } else if (message.type === 'discuss:anchors-resolved') {
       const detached = Array.isArray(message.detached) ? message.detached.map(String).sort() : [];
       const route = typeof message.route === 'string' && message.route.startsWith('/') ? message.route : null;
-      const key = `${route || ''}\n${detached.join('\n')}`;
+      const key = `${hasVersion ? messageVersion : ''}\n${route || ''}\n${detached.join('\n')}`;
       if (lastDetachedByFile.get(activeFileId) === key || pendingDetachedByFile.get(activeFileId) === key) return;
       const fileId = activeFileId;
       pendingDetachedByFile.set(fileId, key);
@@ -5277,13 +5430,20 @@
         renderElementThreadStateWhenSafe();
       }
       apiJson('/api/anchors/resolve', {
-        body: { fileId, detachedThreadIds: detached, ...(route ? { route } : {}) },
+        body: { fileId, detachedThreadIds: detached, ...(hasVersion ? { sourceVersion: messageVersion } : {}), ...(route ? { route } : {}) },
       }).then(() => {
-        lastDetachedByFile.set(fileId, key);
+        if ((appliedSourceVersions.get(fileId) || 0) <= (hasVersion ? messageVersion : 0)) lastDetachedByFile.set(fileId, key);
       }).catch(error => {
         console.error('Failed to report detached element anchors:', error);
         if (pendingDetachedByFile.get(fileId) === key) pendingDetachedByFile.delete(fileId);
-        if (activeFileId === fileId) setTimeout(syncHtmlAnchors, 1000);
+        if (error.status === 409 && error.code === 'stale_source_version') {
+          // First fetch the current version. Reloading ?v=old could reuse a
+          // cached document and repeat the same rejected report.
+          if ((htmlFrameVersions.get(fileId) ?? -1) < (appliedSourceVersions.get(fileId) || 0)) {
+            staleHtmlFrames.add(fileId);
+          }
+          requestReviewReconcile();
+        } else if (activeFileId === fileId) setTimeout(syncHtmlAnchors, 1000);
       }).finally(() => {
         if (pendingDetachedByFile.get(fileId) === key) pendingDetachedByFile.delete(fileId);
       });
@@ -7542,6 +7702,12 @@
     const elementAnchor = normalizeElementAnchor(selection.anchor);
     if (!elementAnchor) return;
     const fileId = activeFileId;
+    // Move unsent text only out of an editor whose element changed under it
+    // (stale or gone); an ordinary click on another element keeps drafts apart.
+    const previous = newThreadEditor?.classList.contains('html-thread-editor') ? newThreadEditor : null;
+    const carriedText = previous?.dataset.carry === '1' ? (previous.querySelector('textarea')?.value || '') : '';
+    const carriedFrom = carriedText.trim()
+      ? { anchor: Number(previous.dataset.draftAnchor), fileId: previous.dataset.fileId } : null;
     closeNewThreadEditor();
     const breadcrumb = typeof selection.breadcrumb === 'string' ? selection.breadcrumb : elementAnchor.selector;
     const snippet = typeof selection.snippet === 'string' ? selection.snippet : (elementAnchor.textDigest || '');
@@ -7550,9 +7716,12 @@
 
     const editor = document.createElement('div');
     editor.className = 'new-thread-editor html-thread-editor';
+    editor.dataset.draftAnchor = String(draftAnchor);
+    editor.dataset.fileId = fileId;
     editor.innerHTML = `
       <div class="anchor-ref">${escapeHtml(breadcrumb)}</div>
       <textarea placeholder="Comment on this element… (Esc to cancel)"></textarea>
+      <div class="prototype-selection-status" role="status"></div>
       <div class="actions">
         <button class="primary save">Save</button>
         <button class="cancel">Cancel</button>
@@ -7566,6 +7735,31 @@
     const textarea = editor.querySelector('textarea');
     const existingDraft = getNewThreadDraft(loadState(), draftAnchor, draftAnchor, fileId);
     if (existingDraft && existingDraft.text) textarea.value = existingDraft.text;
+    if (carriedFrom) {
+      // Keep the re-selected element's own unsent draft: join, never replace.
+      const ownText = existingDraft?.text && existingDraft.text.trim() ? existingDraft.text : '';
+      const movedText = ownText && ownText !== carriedText ? `${ownText}\n\n${carriedText}` : carriedText;
+      textarea.value = movedText;
+      // The text moved; drop the old element's copy only once the new one is
+      // saved, so a failed write never leaves the server with no copy.
+      const clearOrigin = () => {
+        if (!Number.isFinite(carriedFrom.anchor)
+          || (carriedFrom.anchor === draftAnchor && carriedFrom.fileId === fileId)) return;
+        setNewThreadDraft(carriedFrom.anchor, carriedFrom.anchor, '', carriedFrom.fileId || fileId)
+          .catch(error => console.error('Failed to clear moved element-thread draft:', error));
+      };
+      setNewThreadDraft(draftAnchor, draftAnchor, movedText, fileId).then(clearOrigin, () =>
+        showDraftMutationError(editor, "couldn't save draft — retry?", () =>
+          setNewThreadDraft(draftAnchor, draftAnchor, movedText, fileId).then(clearOrigin)));
+    }
+    const selectedVersion = Number(selection.sourceVersion);
+    const knownVersion = appliedSourceVersions.get(fileId) || 0;
+    editor.dataset.sourceVersion = String(Number.isSafeInteger(selectedVersion) ? selectedVersion : knownVersion);
+    if ((selection.sourceVersion != null && selectedVersion < knownVersion) || staleHtmlFrames.has(fileId)) {
+      editor.dataset.carry = '1';
+      editor.querySelector('.save').disabled = true;
+      editor.querySelector('.prototype-selection-status').textContent = 'Prototype updated — checking selection…';
+    }
     textarea.focus();
     if (textarea.value.length) textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 
@@ -7579,6 +7773,12 @@
     });
 
     async function save() {
+      if (editor.querySelector('.save').disabled || newThreadEditor !== editor) return;
+      const editorVersion = Number(editor.dataset.sourceVersion);
+      if (editorVersion < (appliedSourceVersions.get(fileId) || 0)) {
+        markHtmlFrameStale(fileId);
+        return;
+      }
       const text = textarea.value.trim();
       if (!text) { closeNewThreadEditor(); return; }
       clearMutationError(editor);
@@ -7621,7 +7821,7 @@
             breadcrumb,
             text,
             elementAnchor,
-            sourceVersion: loadState().sourceVersion || 0,
+            sourceVersion: editorVersion,
           },
         });
         try {
@@ -7650,8 +7850,12 @@
         if (newThreadEditor) {
           const restored = newThreadEditor.querySelector('textarea');
           if (restored) restored.value = text;
-          showMutationError(newThreadEditor, "couldn't save — retry?", () =>
-            newThreadEditor?.querySelector('.save')?.click());
+          if (error.status === 409 && error.code === 'stale_source_version') {
+            markHtmlFrameStale(fileId);
+          } else {
+            showMutationError(newThreadEditor, "couldn't save — retry?", () =>
+              newThreadEditor?.querySelector('.save')?.click());
+          }
         }
         requestReviewReconcile();
       } finally {
@@ -10248,7 +10452,8 @@
   attachPrismCompleteHook();
   hydrateState().then(() => {
     discussFiles = loadState().files || [];
-    discussFiles.forEach(file => appliedSourceVersions.set(String(file.id), loadState().sourceVersion || 0));
+    discussFiles.forEach(file => appliedSourceVersions.set(String(file.id), isHtmlFile(file.id)
+      ? Number(loadState().fileSourceVersions?.[file.id]) || 0 : loadState().sourceVersion || 0));
     if (discussFiles.length) activeFileId = String(discussFiles[0].id);
     syncEditReadonlyClass();
     if (isHtmlFile()) stashHtmlFrame(activeFileId);

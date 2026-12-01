@@ -441,6 +441,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "is-terminal",
+ "libc",
  "open",
  "rand",
  "reqwest",

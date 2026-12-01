@@ -32,7 +32,7 @@ discuss plan.md design.md notes.md
 ```
 
 - Files are identified by `fileId` (`f-1`, `f-2`, … in CLI order). `/api/state` includes a `files` array (`{id, path, kind}`).
-- Every `thread.created` payload carries a `fileId`. When you create threads or push source updates in a multi-file session, `fileId` is **required** — omitting it returns `400 missing_file_id`.
+- Every `thread.created` payload carries a `fileId`. When you create threads or push source updates after a second file is loaded (including via `POST /api/files`), `fileId` is **required** — omitting it returns `400 missing_file_id`.
 - Anchor indices are per-file (1-based commentable blocks within that file's document).
 - `session.started` gains `files_count`, and `source_file` becomes `multi-<N>-files`.
 
@@ -92,7 +92,21 @@ discuss prototype.html
 
 The browser renders each prototype in a sandboxed iframe; clicking an element comments on it by default, and an **Interact** toggle hands clicks to the prototype instead. HTML `thread.created` events carry `elementAnchor` with `selector`, ordered `fallbacks`, `tag`, optional `textDigest`, and a truncated `outerHtml` snippet. Use `breadcrumb` and `snippet` for readable context; inspect `outerHtml` when the visual element is ambiguous. Agent takes still use `POST /api/threads/{id}/takes`.
 
-Prototype-relative assets are served from the HTML file's directory. Root-absolute URLs are not rewritten. `POST /api/source` and live file watching are not supported for HTML files in this version.
+Prototype-relative assets are served from the original HTML file's directory. Root-absolute URLs are not rewritten. To iterate, save the new HTML on disk first, then push the same contents with `POST /api/source {fileId?, html}`. The push changes the running session in memory only; it does not write to disk. The iframe reloads in place and element threads re-resolve: missing elements appear detached and reattach if restored. Hold edits does not apply. Live sessions and image files cannot use this endpoint; live file watching is not supported.
+
+```bash
+jq -Rs '{fileId: "f-1", html: .}' prototype.html | \
+  curl -s -X POST "$API_BASE/api/source" -H 'Content-Type: application/json' -d @-
+```
+
+To compare versions side by side instead, save `prototype-v3.html` alongside the original (or in a subfolder) and add it to the open session:
+
+```bash
+jq -n --arg path "$PWD/prototype-v3.html" '{path: $path}' | \
+  curl -s -X POST "$API_BASE/api/files" -H 'Content-Type: application/json' -d @-
+```
+
+`POST /api/files` accepts only UTF-8 `.html`/`.htm` files up to 16 MiB under the canonical startup HTML directories; symlinks must resolve inside one of those roots. It returns `201 {file: {id, path, kind}}` and emits `file.added {file}` on SSE and stdout. A duplicate returns `409 duplicate_file`; a missing file returns 404. A session started without an HTML file cannot add one; live, PR, and offline demo sessions cannot add files. Once a second file exists, pass `fileId` to routes that allowed it to be omitted for a single file.
 
 ### Live website mode
 
@@ -407,11 +421,11 @@ Use the exact `session.started.payload.endpoints` value wherever a mapped key ex
 
 | Method | Path | Body | Purpose |
 |---|---|---|---|
-| GET | `/api/state` | — | Full snapshot: threads, replies, takes, drafts, verdictConfig |
+| GET | `/api/state` | — | Full snapshot: threads, replies, takes, drafts, verdictConfig, `fileSourceVersions` |
 | GET | `/api/events` | — | SSE stream (alternative to stdout) |
 | GET | `/api/files/{fileId}/raw` | — | Startup-stable bytes for an image file |
 | GET | `/files/{fileId}` | — | Served HTML prototype document |
-| POST | `/api/anchors/resolve` | `{fileId?, detachedThreadIds}` | Browser reports detached HTML anchors |
+| POST | `/api/anchors/resolve` | `{fileId?, detachedThreadIds, sourceVersion?}` | Browser reports detached HTML anchors; stale file version returns `409 stale_source_version` |
 | GET | `/api/files/{fileId}/blocks` | — | Server's commentable-block segmentation `{fileId, sourceVersion, blocks: [{index, snippet, breadcrumb}]}` for computing anchors (markdown/diff only) |
 | POST | `/api/threads` | Text: `{fileId?, anchorStart, anchorEnd, snippet, text}`; image adds `{imageAnchor}`; HTML adds `{breadcrumb, elementAnchor}` and uses zero numeric anchors; optional `kind: "agent"` stores `text` as the opening take and returns `takeId` | Create a thread. User threads are rare via API; `kind: "agent"` is how you pre-annotate. `fileId` required with multiple files. |
 | POST | `/api/audio` | raw audio body (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/wav`) | Browser voice-note upload; returns `{audioId, audioPath, transcript}` (`transcript` is a string or null). The request waits for transcription, up to 120 seconds. Pass `audioId` to `POST /api/threads` (markdown/diff only) |
@@ -422,7 +436,8 @@ Use the exact `session.started.payload.endpoints` value wherever a mapped key ex
 | POST | `/api/threads/{id}/activity` | `{status: "thinking" \| "replying" \| "idle"}` | Use substituted `endpoints.threadActivityTemplate`; active lease expires in 120 seconds; renew while working, idle if no take. SSE-only. |
 | POST | `/api/threads/{id}/resolve` | `{decision?, resolvedBy: "agent"}` | Use substituted `endpoints.resolveTemplate` after answering and completing required work; browser uses `resolvedBy: "user"`. |
 | POST | `/api/threads/{id}/unresolve` | — | Use substituted `endpoints.unresolveTemplate` to reopen. |
-| POST | `/api/source` | `{markdown, fileId?, threadAnchors, summary?}` | Live source update with re-anchoring (see below). With the hold switch on, a Markdown push returns `202 {held: true, proposal}` and nothing changes yet |
+| POST | `/api/source` | Markdown: `{markdown, fileId?, threadAnchors, summary?}`; static HTML: `{html, fileId?, threadAnchors?}` | Update a file in the running session (see below). HTML `threadAnchors` must be omitted or `[]`; 16 MiB body limit. Hold edits applies to Markdown only |
+| POST | `/api/files` | `{path}` | Add a contained HTML file from disk; returns `201 {file: {id, path, kind}}` and emits `file.added` on SSE and stdout |
 | GET | `/api/proposals` | — | `{holdAgentEdits, sourceVersion, proposals}`: the proposal waiting on each file, if any |
 | POST | `/api/proposals` | `{markdown, summary, baseVersion, fileId?}` | Propose a full rewrite. Nothing changes until the user accepts (see below) |
 | GET | `/api/blocks/{idx}` | — (`?fileId=` with multiple files) | One block's markdown source, line range and `sourceVersion` (used by the browser's edit mode) |
@@ -443,7 +458,7 @@ If you regenerate the markdown mid-session (e.g. the user fixed code under revie
 }
 ```
 
-Anchors are 1-based indices of commentable block elements (headings, paragraphs, list items, code blocks, tables) in document order — the same units as `anchorStart` on `thread.created`. On success the server re-renders, bumps `sourceVersion` (visible in `/api/state`), and broadcasts `source.updated` on SSE and stdout; the browser swaps the document in place and keeps every conversation. Orphaned threads stay visible to the user, flagged as orphaned. You may pass `sourceVersion` when creating threads via `POST /api/threads` to get a `409 stale_source_version` instead of anchoring against a document that changed under you.
+Anchors are 1-based indices of commentable block elements (headings, paragraphs, list items, code blocks, tables) in document order — the same units as `anchorStart` on `thread.created`. On success the server re-renders, bumps `sourceVersion` (visible in `/api/state`), and broadcasts `source.updated` on SSE and stdout; the browser swaps the document in place and keeps every conversation. Orphaned threads stay visible to the user, flagged as orphaned. You may pass `sourceVersion` when creating threads via `POST /api/threads` to get a `409 stale_source_version` instead of anchoring against a document that changed under you. For HTML, compare the version of that file in `/api/state.fileSourceVersions`; updates to other files do not make its anchors stale. HTML pushes emit `source.updated` with `kind: "html"` and no `markdown`; they do not re-anchor threads with `threadAnchors`. `POST /api/anchors/resolve` also accepts this file version and rejects stale reports with 409.
 
 ### Live block editing (the user edits too)
 
@@ -492,7 +507,8 @@ Voice audio paths are session-local: `session.done` and saved transcript archive
 - `thread.unresolved` → `{threadId}`
 - `thread.deleted` → `{threadId}`
 - `reply.added` → `{id, threadId, text, createdAt}` — human reply
-- `source.updated` → `{markdown, fileId, renderedHtml, threadAnchors, orphanedThreadIds, sourceVersion}` — a live source update was applied (echo of your own `POST /api/source`, another agent's, or a user block edit in the browser)
+- `source.updated` → `{fileId, kind?, renderedHtml, threadAnchors, orphanedThreadIds, sourceVersion, markdown?}` — a source update was applied; HTML uses `kind: "html"` and omits `markdown` (echo of your own `POST /api/source`, another agent's, or a user block edit in the browser)
+- `file.added` → `{file: {id, path, kind}}` — an HTML file was added to the running session; use its id for subsequent threads and source updates
 - `source.save_failed` → `{reason, message, path}` — a user edit could not be written back to its source file (`reason`: `"external_change"` or `"io_error"`); the in-session document remains the truth
 - `rewrite.requested` → `{fileId, instruction, sourceVersion}` — the user pressed **Rewrite** in the browser. `instruction` may be empty; then rewrite for clarity and brevity. Answer with `POST /api/proposals`, never `/api/source`
 - `proposal.accepted` → `{proposalId, fileId, acceptedHunkIds, rejectedHunks: [{id, oldMarkdown, newMarkdown}], sourceVersion}` — the accepted blocks are now in the doc and on disk (a `source.updated` arrives too). The user turned down `rejectedHunks`: don't push those changes again unless asked

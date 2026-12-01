@@ -17,6 +17,7 @@ pub enum EventKind {
     ReplyAdded,
     PromptSuggestDone,
     SourceUpdated,
+    FileAdded,
     SourceSaveFailed,
     ProposalCreated,
     ProposalAccepted,
@@ -29,7 +30,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::SessionStarted,
         Self::ThreadCreated,
         Self::ThreadDeleted,
@@ -38,6 +39,7 @@ impl EventKind {
         Self::ReplyAdded,
         Self::PromptSuggestDone,
         Self::SourceUpdated,
+        Self::FileAdded,
         Self::SourceSaveFailed,
         Self::ProposalCreated,
         Self::ProposalAccepted,
@@ -59,6 +61,7 @@ impl EventKind {
             Self::ReplyAdded => "reply.added",
             Self::PromptSuggestDone => "prompt.suggest_done",
             Self::SourceUpdated => "source.updated",
+            Self::FileAdded => "file.added",
             Self::SourceSaveFailed => "source.save_failed",
             Self::ProposalCreated => "proposal.created",
             Self::ProposalAccepted => "proposal.accepted",
@@ -103,6 +106,7 @@ impl<'de> Deserialize<'de> for EventKind {
             "reply.added" => Ok(Self::ReplyAdded),
             "prompt.suggest_done" => Ok(Self::PromptSuggestDone),
             "source.updated" => Ok(Self::SourceUpdated),
+            "file.added" => Ok(Self::FileAdded),
             "source.save_failed" => Ok(Self::SourceSaveFailed),
             "proposal.created" => Ok(Self::ProposalCreated),
             "proposal.accepted" => Ok(Self::ProposalAccepted),
@@ -123,6 +127,7 @@ impl<'de> Deserialize<'de> for EventKind {
                     "reply.added",
                     "prompt.suggest_done",
                     "source.updated",
+                    "file.added",
                     "source.save_failed",
                     "proposal.created",
                     "proposal.accepted",
@@ -239,6 +244,7 @@ mod tests {
             (EventKind::ReplyAdded, "reply.added"),
             (EventKind::PromptSuggestDone, "prompt.suggest_done"),
             (EventKind::SourceUpdated, "source.updated"),
+            (EventKind::FileAdded, "file.added"),
             (EventKind::SourceSaveFailed, "source.save_failed"),
             (EventKind::ProposalCreated, "proposal.created"),
             (EventKind::ProposalAccepted, "proposal.accepted"),
@@ -274,6 +280,7 @@ mod tests {
             EventKind::ReplyAdded,
             EventKind::PromptSuggestDone,
             EventKind::SourceUpdated,
+            EventKind::FileAdded,
             EventKind::SourceSaveFailed,
             EventKind::ProposalCreated,
             EventKind::ProposalAccepted,

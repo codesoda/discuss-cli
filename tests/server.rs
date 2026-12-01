@@ -158,6 +158,7 @@ async fn get_api_state_returns_empty_snapshot_json() {
             "takes": {},
             "resolutions": {},
             "files": [],
+            "fileSourceVersions": {},
             "drafts": {
                 "newThread": {},
                 "followup": {}
@@ -5304,7 +5305,7 @@ async fn html_prototype_routes_inject_inspector_and_serve_safe_relative_assets()
     let document_body = response_body(&document);
     assert!(document_body.contains(r#"<base href="/files/f-1/assets/">"#));
     assert!(
-        document_body.contains(r#"<script src="/assets/discuss-inspect.js?v=5"></script></body>"#)
+        document_body.contains(r#"<script src="/assets/discuss-inspect.js?v=6" data-discuss-source-version="0"></script></body>"#)
     );
     assert!(
         !document_body
@@ -5324,6 +5325,7 @@ async fn html_prototype_routes_inject_inspector_and_serve_safe_relative_assets()
     assert!(sibling.starts_with("HTTP/1.1 200"));
     assert!(response_body(&sibling).contains(r#"<base href="/files/f-1/assets/pages/">"#));
     assert!(response_body(&sibling).contains("/assets/discuss-inspect.js"));
+    assert!(response_body(&sibling).contains("data-discuss-source-version=\"0\""));
     let nested_css = get_path(addr, "/files/f-1/assets/pages/nested.css").await;
     assert!(nested_css.starts_with("HTTP/1.1 200"));
 

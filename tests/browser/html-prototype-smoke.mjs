@@ -113,7 +113,7 @@ await waitFor(
 const injectedScript = await evaluate(
   `document.querySelector('.prototype-frame').contentDocument.querySelector('script[src*="discuss-inspect"]')?.getAttribute('src')`,
 );
-if (injectedScript !== '/assets/discuss-inspect.js?v=5') {
+if (injectedScript !== '/assets/discuss-inspect.js?v=6') {
   throw new Error(`Inspector URL is not cache-busted: ${injectedScript}`);
 }
 

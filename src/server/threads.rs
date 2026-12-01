@@ -130,27 +130,6 @@ pub(super) async fn post_api_threads(
             "lineRange must satisfy 1 <= start <= end",
         );
     }
-    if let Some(requested_version) = request.source_version {
-        let current_version = match app_state.state.read() {
-            Ok(state) => state.source_version(),
-            Err(_) => {
-                return api_error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "state lock poisoned while checking source version",
-                );
-            }
-        };
-        if requested_version != current_version {
-            return api_error_response(
-                StatusCode::CONFLICT,
-                "stale_source_version",
-                format!(
-                    "sourceVersion {requested_version} is stale; the document is now at version {current_version}, refresh anchors against the current source"
-                ),
-            );
-        }
-    }
     let file_id = match resolve_file_id(&app_state, request.file_id) {
         Ok(file_id) => file_id,
         Err(error) => return *error,
@@ -418,6 +397,27 @@ pub(super) async fn post_api_threads(
                 );
             }
         };
+        if let Some(requested_version) = request.source_version {
+            let current_version = if file_kind == FileKind::Html {
+                state.file_source_revision(&file_id)
+            } else {
+                state.source_version()
+            };
+            let stale = if file_kind == FileKind::Html {
+                requested_version < current_version
+            } else {
+                requested_version != current_version
+            };
+            if stale {
+                return api_error_response(
+                    StatusCode::CONFLICT,
+                    "stale_source_version",
+                    format!(
+                        "sourceVersion {requested_version} is stale; the document is now at version {current_version}, refresh anchors against the current source"
+                    ),
+                );
+            }
+        }
         let (anchor_start, anchor_end, breadcrumb) = if let Some(image_anchor) = image_anchor {
             let pin_number = state
                 .all_threads()
