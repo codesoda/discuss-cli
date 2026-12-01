@@ -162,19 +162,24 @@ try {
       `<p><img id="markdown-image" src="${src}" alt="markdown"></p>`;
   }, wide);
   await page.waitForFunction(() => [...document.images].every(image => image.complete && image.naturalWidth > 0));
-  const ownership = await page.evaluate(() => {
-    // The rules that set max-width on doc images; only the .image-review rule may match the review image.
-    const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
-      .filter(rule => rule.selectorText && rule.selectorText.includes('#doc-content') &&
-        rule.selectorText.includes('img') && rule.style.maxWidth);
-    const owners = image => rules.filter(rule => image.matches(rule.selectorText)).map(rule => rule.selectorText);
+  // Assert the resolved outcome for each image type rather than which rule produced it.
+  const sizing = await page.evaluate(() => {
+    const docWidth = document.getElementById('doc-content').clientWidth;
+    const describe = image => {
+      const style = getComputedStyle(image);
+      return { maxWidth: style.maxWidth, display: style.display, width: image.getBoundingClientRect().width, docWidth };
+    };
     return {
-      review: owners(document.querySelector('.image-review img')),
-      markdown: owners(document.getElementById('markdown-image')),
+      review: describe(document.querySelector('.image-review img')),
+      markdown: describe(document.getElementById('markdown-image')),
     };
   });
-  assert.deepEqual(ownership.review, ['#doc-content .image-review img'], `only the image review rule sizes review images: ${JSON.stringify(ownership)}`);
-  assert.equal(ownership.markdown.length, 1, `exactly one rule sizes markdown images: ${JSON.stringify(ownership)}`);
+  for (const [name, image] of Object.entries(sizing)) {
+    assert.equal(image.maxWidth, '100%', `${name} image is capped at the column: ${JSON.stringify(sizing)}`);
+    assert.ok(image.width <= image.docWidth + 0.5, `${name} image fits the column: ${JSON.stringify(sizing)}`);
+  }
+  assert.equal(sizing.review.display, 'block', `review image keeps its block layout for pins: ${JSON.stringify(sizing)}`);
+  assert.equal(sizing.markdown.display, 'inline', `markdown image stays inline: ${JSON.stringify(sizing)}`);
   const review = await page.evaluate(() => {
     const doc = document.getElementById('doc-content');
     const image = doc.querySelector('.image-review img').getBoundingClientRect();
