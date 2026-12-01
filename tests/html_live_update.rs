@@ -448,6 +448,7 @@ async fn criterion_7_file_add_containment_and_validation_matrix() {
             201
         );
     }
+    #[cfg(unix)]
     let alias = dir.path().join("alias.html");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&path, &alias).unwrap();

@@ -221,6 +221,7 @@ test('out-of-order source events update each file without lowering the session v
     loadState: () => state,
     cloneState: value => structuredClone(value),
     setCurrentState: value => { state = value; }, renderMetaStatus() {}, renderProposalUi() {},
+    isHtmlFile: () => false,
   });
   vm.runInContext(source, context);
   for (const [fileId, version, anchor] of [['b', 2, 4], ['a', 1, 3], ['b', 2, 99], ['b', 1, 99]]) {
@@ -244,6 +245,7 @@ test('hydration syncs Edit visibility after selecting the initial file', () => {
     const context = vm.createContext({
       loadState: () => ({ files: [{ id: kind }] }),
       discussFiles: [], activeFileId: null, appliedSourceVersions: new Map(),
+      isHtmlFile: fileId => fileId === 'html',
       syncEditReadonlyClass: () => { syncedFile = context.activeFileId; },
     });
     vm.runInContext(source, context);
