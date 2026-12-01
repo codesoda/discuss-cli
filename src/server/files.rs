@@ -49,9 +49,9 @@ pub(super) async fn post_api_files(
     }
     let roots = app_state.html_roots.clone();
     let delay = app_state.add_file_read_delay();
-    // If the path is swapped for a FIFO after the regular-file check, open()
-    // can block. Bound the request so the caller always gets an answer; only
-    // the one blocking-pool thread waits on such a pipe.
+    // The read opens without blocking (see `open_without_blocking`), so a FIFO
+    // cannot hold it. Still bound the request, so a stalled disk returns a
+    // retryable 503 instead of hanging the caller.
     let read = tokio::time::timeout(
         app_state.add_file_read_timeout(),
         tokio::task::spawn_blocking(move || {
@@ -183,15 +183,14 @@ fn read_contained_html(
     if !contained(&path) {
         return Err(reject("file must be an HTML file inside a startup root"));
     }
-    // Refuse non-regular files before opening, so a FIFO already at this path
-    // cannot block open(). A swap after this check is bounded by the caller's
-    // timeout, and the opened handle is checked again below.
     match std::fs::metadata(&path) {
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Err(reject("HTML file must be a regular file")),
         Err(_) => return Err(reject("cannot inspect HTML file")),
     }
-    let Ok(disk) = std::fs::File::open(&path) else {
+    // The path can still be swapped for a FIFO after that check, so open
+    // without blocking and judge the file by the opened handle below.
+    let Ok(disk) = open_without_blocking(&path) else {
         return Err(reject("cannot read HTML file"));
     };
     let Ok(opened) = disk.metadata() else {
@@ -216,6 +215,20 @@ fn read_contained_html(
         return Err(reject("HTML file must be UTF-8"));
     };
     Ok((path, content))
+}
+
+/// Open for reading without waiting on a FIFO writer. On Unix this sets
+/// `O_NONBLOCK`, which does not change reads from a regular file; elsewhere a
+/// plain open has no such hazard.
+fn open_without_blocking(path: &FsPath) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
 }
 
 /// After opening, the path must still resolve inside a root to the very file
@@ -467,6 +480,29 @@ fn strip_csp_meta(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn open_without_blocking_returns_at_once_for_a_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe.html");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        // A plain open() would wait here for a writer that never comes.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let opened = super::open_without_blocking(&path).map(|file| file.metadata().unwrap());
+            let _ = tx.send(opened.map(|metadata| metadata.is_file()));
+        });
+        let is_file = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("open must not block on a FIFO")
+            .expect("FIFO opens");
+        assert!(!is_file, "the handle check must see a non-regular file");
+    }
+
     use super::*;
 
     #[test]
