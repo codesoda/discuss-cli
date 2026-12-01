@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Wide markdown images cut off** — images in a markdown doc now shrink to fit the doc column and keep their aspect ratio, as image review and Mermaid diagrams already do. Smaller images keep their natural size. Closes [#70](https://github.com/codesoda/discuss-cli/issues/70).
+
 - **Missed agent replies after SSE gaps** — the review page now recovers takes, replies, resolutions, deletes and drafts that were saved while its event stream was disconnected, lagging, or not yet subscribed during page load. It does this without a reload, without losing unsent text or pending changes, and without going back to older state. Closes [#73](https://github.com/codesoda/discuss-cli/issues/73).
 
 ## [0.12.0] - 2026-11-26
