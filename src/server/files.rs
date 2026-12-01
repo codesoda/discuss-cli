@@ -19,7 +19,6 @@ use crate::sse::BroadcastEvent;
 use crate::state::{File, FileId, FileKind, FileMeta};
 
 pub(super) const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
-const ADD_FILE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +52,7 @@ pub(super) async fn post_api_files(
     // can block. Bound the request so the caller always gets an answer; only
     // the one blocking-pool thread waits on such a pipe.
     let read = tokio::time::timeout(
-        ADD_FILE_READ_TIMEOUT,
+        app_state.add_file_read_timeout(),
         tokio::task::spawn_blocking(move || read_contained_html(&request.path, &roots)),
     )
     .await;
@@ -68,10 +67,11 @@ pub(super) async fn post_api_files(
             );
         }
         Err(_) => {
+            // The server stalled, not the request: report it as retryable.
             return api_error_response(
-                StatusCode::BAD_REQUEST,
-                "validation_error",
-                "timed out reading HTML file",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "file_read_timeout",
+                "timed out reading HTML file; try again",
             );
         }
     };
@@ -403,16 +403,11 @@ fn prepare_html(source: &str, base_href: &str, version: u64) -> String {
         html.insert_str(0, &base);
     }
 
-    let script = format!(
-        "<script src=\"{}\" data-discuss-source-version=\"{version}\"></script>",
-        crate::assets::DISCUSS_INSPECT_PATH
+    crate::assets::inject_inspector_script(
+        &mut html,
+        "",
+        &format!("data-discuss-source-version=\"{version}\""),
     );
-    let lower = html.to_ascii_lowercase();
-    if let Some(body_end) = lower.rfind("</body>") {
-        html.insert_str(body_end, &script);
-    } else {
-        html.push_str(&script);
-    }
     html
 }
 

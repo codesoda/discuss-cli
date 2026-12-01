@@ -793,3 +793,26 @@ async fn add_update_create_thread_publish_sse_in_commit_order() {
     assert_eq!(kinds, ["file.added", "source.updated", "thread.created"]);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn file_add_read_stall_returns_retryable_503_without_effects() {
+    let (dir, path) = fixture();
+    // A zero timeout expires before the blocking read can report back, which
+    // stands in for a stalled disk or a path swapped for a FIFO.
+    let s = Session::launch_observed(observed(|app| {
+        app.with_source(html_source_for_test(&path))
+            .with_add_file_read_timeout(Duration::ZERO)
+    }))
+    .await;
+    let slow = dir.path().join("slow.html");
+    fs::write(&slow, "x".repeat(8 * 1024 * 1024)).unwrap();
+    assert_rejected_without_effects(
+        &s,
+        "/api/files",
+        json!({"path":slow}),
+        503,
+        "file_read_timeout",
+    )
+    .await;
+    s.stop().await;
+}

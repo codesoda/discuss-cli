@@ -70,6 +70,9 @@ struct FinalizationClaim {
     status: FinalizationStatus,
 }
 
+/// How long `POST /api/files` waits for its disk read before answering 503.
+const DEFAULT_ADD_FILE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub state: SharedState,
@@ -77,6 +80,7 @@ pub struct AppState {
     pub emitter: Arc<EventEmitter<Box<dyn Write + Send>>>,
     pub(super) source: Arc<std::sync::RwLock<Source>>,
     pub(super) html_roots: Arc<Vec<PathBuf>>,
+    add_file_read_timeout: std::time::Duration,
     pub(super) loaded_paths: Arc<Vec<PathBuf>>,
     source_sync: Arc<Mutex<SourceSyncState>>,
     pub(super) proposals: Arc<Mutex<super::proposals::ProposalStore>>,
@@ -121,6 +125,7 @@ impl AppState {
             emitter,
             source: Arc::new(std::sync::RwLock::new(Source::default())),
             html_roots: Arc::new(Vec::new()),
+            add_file_read_timeout: DEFAULT_ADD_FILE_READ_TIMEOUT,
             loaded_paths: Arc::new(Vec::new()),
             source_sync: Arc::new(Mutex::new(SourceSyncState::default())),
             proposals: Arc::new(Mutex::new(Default::default())),
@@ -600,6 +605,16 @@ impl AppState {
     pub fn with_transcription_command(mut self, command: Option<Vec<String>>) -> Self {
         self.transcription_command = command;
         self
+    }
+
+    /// Override how long `POST /api/files` waits for its disk read (tests).
+    pub fn with_add_file_read_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.add_file_read_timeout = timeout;
+        self
+    }
+
+    pub(super) fn add_file_read_timeout(&self) -> std::time::Duration {
+        self.add_file_read_timeout
     }
 
     pub fn with_no_save(self, no_save: bool) -> Self {

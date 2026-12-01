@@ -496,16 +496,13 @@ fn rewrite_html(source: &str, api_origin: &str, upstream_origin: &str) -> String
     inject_after_head(&mut html, SERVICE_WORKER_GUARD);
     let parent_origin = escape_html_attribute(api_origin);
     let upstream_origin = escape_html_attribute(upstream_origin);
-    let inspector = format!(
-        "<script src=\"{parent_origin}{}\" data-discuss-parent-origin=\"{parent_origin}\" data-discuss-upstream-origin=\"{upstream_origin}\"></script>",
-        crate::assets::DISCUSS_INSPECT_PATH
+    crate::assets::inject_inspector_script(
+        &mut html,
+        &parent_origin,
+        &format!(
+            "data-discuss-parent-origin=\"{parent_origin}\" data-discuss-upstream-origin=\"{upstream_origin}\""
+        ),
     );
-    let lower = html.to_ascii_lowercase();
-    if let Some(body_end) = lower.rfind("</body>") {
-        html.insert_str(body_end, &inspector);
-    } else {
-        html.push_str(&inspector);
-    }
     html
 }
 
