@@ -81,6 +81,7 @@ pub struct AppState {
     pub(super) source: Arc<std::sync::RwLock<Source>>,
     pub(super) html_roots: Arc<Vec<PathBuf>>,
     add_file_read_timeout: std::time::Duration,
+    add_file_read_delay: std::time::Duration,
     pub(super) loaded_paths: Arc<Vec<PathBuf>>,
     source_sync: Arc<Mutex<SourceSyncState>>,
     pub(super) proposals: Arc<Mutex<super::proposals::ProposalStore>>,
@@ -126,6 +127,7 @@ impl AppState {
             source: Arc::new(std::sync::RwLock::new(Source::default())),
             html_roots: Arc::new(Vec::new()),
             add_file_read_timeout: DEFAULT_ADD_FILE_READ_TIMEOUT,
+            add_file_read_delay: std::time::Duration::ZERO,
             loaded_paths: Arc::new(Vec::new()),
             source_sync: Arc::new(Mutex::new(SourceSyncState::default())),
             proposals: Arc::new(Mutex::new(Default::default())),
@@ -615,6 +617,18 @@ impl AppState {
 
     pub(super) fn add_file_read_timeout(&self) -> std::time::Duration {
         self.add_file_read_timeout
+    }
+
+    /// Test hook: stall the `POST /api/files` disk read by this long, so the
+    /// timeout path can be exercised deterministically. Zero in production.
+    #[doc(hidden)]
+    pub fn with_add_file_read_delay(mut self, delay: std::time::Duration) -> Self {
+        self.add_file_read_delay = delay;
+        self
+    }
+
+    pub(super) fn add_file_read_delay(&self) -> std::time::Duration {
+        self.add_file_read_delay
     }
 
     pub fn with_no_save(self, no_save: bool) -> Self {

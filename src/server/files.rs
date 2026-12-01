@@ -48,12 +48,18 @@ pub(super) async fn post_api_files(
         );
     }
     let roots = app_state.html_roots.clone();
+    let delay = app_state.add_file_read_delay();
     // If the path is swapped for a FIFO after the regular-file check, open()
     // can block. Bound the request so the caller always gets an answer; only
     // the one blocking-pool thread waits on such a pipe.
     let read = tokio::time::timeout(
         app_state.add_file_read_timeout(),
-        tokio::task::spawn_blocking(move || read_contained_html(&request.path, &roots)),
+        tokio::task::spawn_blocking(move || {
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            read_contained_html(&request.path, &roots)
+        }),
     )
     .await;
     let (path, content) = match read {
