@@ -1369,7 +1369,7 @@
   }
   .thread.orphaned { border-left: 3px dashed var(--muted); opacity: 0.85; }
   .thread.orphaned .thread-anchor { color: var(--muted); font-style: italic; }
-  .thread.element-thread .thread-sub { font-family: var(--mono); font-size: 11.5px; }
+  .thread.element-thread .thread-sub { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.html-file .new-thread-editor { left: 24px; right: 24px; }
   #doc-content details.front-matter {
     margin: 0 0 16px 0;
@@ -2265,6 +2265,7 @@
     box-shadow: 0 4px 14px rgba(0,0,0,0.08);
     animation: fade-in 0.15s ease-out;
   }
+  .html-thread-editor .anchor-ref { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .new-thread-editor .anchor-ref {
     font-size: 11.5px;
     color: var(--muted);
@@ -5849,7 +5850,7 @@
     const rangeLabel = t.orphaned
       ? (t.elementAnchor ? 'detached' : 'orphaned')
       : (t.elementAnchor
-        ? t.elementAnchor.selector
+        ? ''
         : (isImageThread
           ? (t.imageAnchor.xEndPct !== undefined ? `▣ Region ${t.anchorStart}` : `📍 Pin ${t.anchorStart}`)
           : (t.anchorStart === t.anchorEnd ? `#${t.anchorStart}` : `#${t.anchorStart}–${t.anchorEnd}`) + lineLabel));
@@ -5864,7 +5865,7 @@
           <button class="thread-close" title="Close">×</button>
         </span>
       </div>
-      ${isImageThread ? '' : `<div class="thread-sub">${escapeHtml(t.elementAnchor ? (t.breadcrumb || t.snippet || '') : (t.snippet || ''))}</div>`}
+      ${isImageThread ? '' : `<div class="thread-sub">${escapeHtml(t.elementAnchor ? shortElementLabel(t.breadcrumb, t.elementAnchor) : (t.snippet || ''))}</div>`}
       <div class="thread-body">
         ${isAgentThread ? '<div class="thread-sub placeholder">Initial take — reply below to steer.</div>' : ''}
         <div class="section-mini-label">${isAgentThread ? 'Discussion' : 'Your notes'}</div>
@@ -7702,6 +7703,20 @@
     return (hash >>> 0) || 1;
   }
 
+  // The full breadcrumb (body > … > div.step (4) “text”) goes to the agent;
+  // the sidebar shows only the clicked element and its text.
+  function shortElementLabel(breadcrumb, anchor) {
+    const crumb = String(breadcrumb || '');
+    const quote = crumb.indexOf(' “');
+    const path = quote >= 0 ? crumb.slice(0, quote) : crumb;
+    const text = quote >= 0 ? crumb.slice(quote) : '';
+    const last = path.split(' > ').pop().trim();
+    if (last) return last + text;
+    const tag = anchor?.tag || '';
+    const digest = anchor?.textDigest ? ` “${anchor.textDigest}”` : '';
+    return (tag + digest).trim();
+  }
+
   function openHtmlThreadEditor(selection) {
     if (reviewComplete || !isHtmlFile() || !selection) return;
     const elementAnchor = normalizeElementAnchor(selection.anchor);
@@ -7724,7 +7739,7 @@
     editor.dataset.draftAnchor = String(draftAnchor);
     editor.dataset.fileId = fileId;
     editor.innerHTML = `
-      <div class="anchor-ref">${escapeHtml(breadcrumb)}</div>
+      <div class="anchor-ref">${escapeHtml(shortElementLabel(breadcrumb, elementAnchor))}</div>
       <textarea placeholder="Comment on this element… (Esc to cancel)"></textarea>
       <div class="prototype-selection-status" role="status"></div>
       <div class="actions">
