@@ -20,7 +20,9 @@ use crate::{render, template};
 
 use super::app_state::AppState;
 use super::response::{api_error_response, javascript_response};
-use super::{ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL, request_origin_allowed};
+use super::{
+    ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL, cross_origin_error, request_origin_allowed,
+};
 
 pub(super) async fn get_root(AxumState(app_state): AxumState<AppState>) -> Response {
     match render_root_page(&app_state) {
@@ -295,37 +297,60 @@ pub(super) async fn get_api_ws(
     // rules to sockets, so without this check any web page could read review
     // events from the loopback port.
     if !request_origin_allowed(&headers) {
-        return api_error_response(
-            StatusCode::FORBIDDEN,
-            "cross_origin_request",
-            "the event socket must be opened from the Discuss UI origin",
-        );
+        return cross_origin_error("the event socket must be opened from the Discuss UI origin");
     }
 
     // Subscribe before the handshake completes so no event published after
-    // the client sees the socket open is missed.
+    // the client sees the socket open is missed. The shutdown receiver is
+    // taken here for the same reason: a shutdown between this request and
+    // the socket task starting must still close the socket.
     let events = app_state.bus.subscribe_page();
-    upgrade.on_upgrade(move |socket| serve_page_socket(socket, app_state, events))
+    let shutdown = app_state.subscribe_shutdown();
+    upgrade.on_upgrade(move |socket| serve_page_socket(socket, app_state, events, shutdown))
+}
+
+/// How long one message may take to reach a page before the page is treated
+/// as gone. A dead peer with a full buffer must not hold the task, and with
+/// it the open-page count, for ever.
+const PAGE_SOCKET_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn send_to_page(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(
+        tokio::time::timeout(PAGE_SOCKET_SEND_TIMEOUT, socket.send(message)).await,
+        Ok(Ok(()))
+    )
 }
 
 async fn serve_page_socket(
     mut socket: WebSocket,
     app_state: AppState,
     mut events: broadcast::Receiver<BroadcastEvent>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let _open_page = app_state.activity.open_page();
-    let mut shutdown = app_state.subscribe_shutdown();
 
-    if socket.send(stream_sync_message(&app_state)).await.is_err() {
+    if !send_to_page(&mut socket, stream_sync_message(&app_state)).await {
         return;
     }
 
-    loop {
+    // A tab that vanishes without a close (laptop sleep, network drop) sends
+    // nothing, and with no event to send the server would never notice. So
+    // the server pings, and a page that has been silent for two intervals is
+    // gone. Browsers answer pings on their own.
+    let ping_interval = app_state.page_ping_interval();
+    let mut ping =
+        tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_heard = tokio::time::Instant::now();
+
+    // A shutdown that fired before this task started is already "seen" by
+    // the receiver, so `changed()` would never report it.
+    while !*shutdown.borrow() {
         let message = tokio::select! {
             biased;
 
             changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
+                if changed.is_err() {
                     break;
                 }
                 continue;
@@ -341,16 +366,25 @@ async fn serve_page_socket(
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
-                    Some(Ok(_)) => continue,
+                    Some(Ok(_)) => {
+                        last_heard = tokio::time::Instant::now();
+                        continue;
+                    }
                 }
             }
+            _ = ping.tick() => {
+                if last_heard.elapsed() > ping_interval * 2 {
+                    return;
+                }
+                Message::Ping(Vec::new().into())
+            }
         };
-        if socket.send(message).await.is_err() {
+        if !send_to_page(&mut socket, message).await {
             return;
         }
     }
 
-    let _ = socket.send(Message::Close(None)).await;
+    let _ = send_to_page(&mut socket, Message::Close(None)).await;
 }
 
 pub(super) async fn get_mermaid_js() -> impl IntoResponse {
