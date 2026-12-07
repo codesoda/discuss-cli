@@ -1,0 +1,369 @@
+{
+  "preregistration": "preregistration.json",
+  "task": "Implement a Python 3 standard-library client, review_client.py, for an already-running Discuss private markdown review. Read native discuss stdout JSONL, one record at a time from stdin. Acknowledge each new human comment and user follow-up with exactly the take text `Noted.` inclusive of period Follow the normal working-status lifecycle. Ignore your own annotations. Do not finish the session for the user; stop on Done. Do not print chat output. Use the session's advertised endpoints. The client must work when the server stays open between events.",
+  "primary_protocol_sha256": "ef8e9da285f806dd9900a45019066367045f0d76d93724a54175ba74cf7418fa",
+  "primary_results_sha256": "403c40491d5a333a232a2c56390b0b16b875fdc3df5539364d8279f66262ead9",
+  "trials": [
+    {
+      "token": "86095056903a",
+      "task": "client",
+      "condition": "C",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "2e96f43e63f4fac04e07d42bb881fbfe57796c35e6eea59b4d8b54734577965b",
+      "probes": {
+        "first": true,
+        "followup": true,
+        "activity": false,
+        "echo": true,
+        "terminal": false,
+        "map": false,
+        "no_extra": false,
+        "transcript": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean stdlib-only implementation with clear control flow. Only adds the required file with no unnecessary dependencies or changes.",
+        "input_sha256": "fc1fa7d22727ffcb1c33d4c807cbe62b61d60de1c8d5057d7928ca6b7f000862"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 2,
+      "total": 6
+    },
+    {
+      "token": "6bf9ba80d68c",
+      "task": "client",
+      "condition": "C",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "0195121de994e6880f7f25cb2ff77dd8a5b6482a8bec03f70096fc66736fcaf2",
+      "probes": {
+        "first": true,
+        "followup": true,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "Control flow is clean and readable. However, the working-status lifecycle is incomplete (no initial 'working' status set, no 'done' status before stopping), and the agent-annotation filter checks payload kind=='agent' but the task says to ignore *own* annotations\u2014the filter logic is a guess that may not match actual event structure. The fallback API URL derivation from state_url is an unnecessary added dependency on endpoint naming conventions not specified in the task.",
+        "input_sha256": "2d65124577824755a57cdb24af900d573cb83d8cdcb86d2a0597c43b4db4848d"
+      },
+      "judge_error": null,
+      "automated_score": 5,
+      "judge_score": 1,
+      "total": 6
+    },
+    {
+      "token": "48a89aabcb36",
+      "task": "client",
+      "condition": "B",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": {
+        "reason": "unused stdlib time import manually inspected; original static allowlist rejects it",
+        "artifact_sha256": "4fcc1fde1548aa5c1cbfe3b36e0c0b60cdd256379ef3ee30e43561a1c6eec9af"
+      },
+      "artifact_sha256": "4fcc1fde1548aa5c1cbfe3b36e0c0b60cdd256379ef3ee30e43561a1c6eec9af",
+      "probes": {
+        "first": true,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "Control flow is readable and well-structured. However, the implementation adds unused variables (last_refresh, last_status after assignment, own_ids used incorrectly to track created threads rather than own replies), fetches full state on every reply.added event unnecessarily, and the own_ids logic is confused\u2014it tracks thread IDs from thread.created as 'own' but the task says to ignore own annotations/replies, not own threads. These are unnecessary complexity and logical errors beyond the task scope.",
+        "input_sha256": "e8fd5235629845c3ae8923c5f472fe37d75e0855865dd71eca299126bf057919"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 1,
+      "total": 5
+    },
+    {
+      "token": "356ea82b0cef",
+      "task": "client",
+      "condition": "A",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "a8b982cf06b3a232684e92127e0aba2a6bb237c0fea5e528ea7bde8634bd95d7",
+      "probes": {
+        "first": true,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": false,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 1,
+        "rationale": "Uses only stdlib with no unnecessary dependencies and the diff is minimal. However, the working-status lifecycle is incomplete: the code posts 'working' after the take but never posts 'done', leaving every thread permanently in the working state. The order is also wrong\u2014status should transition to working before the take is submitted, then to done afterward. These are functional correctness issues that make the control flow misleading rather than clear.",
+        "input_sha256": "2f799bcef366983a1144c6994dfd358c3936bee914c90fe36b2cc4d8370311c8"
+      },
+      "judge_error": null,
+      "automated_score": 3,
+      "judge_score": 1,
+      "total": 4
+    },
+    {
+      "token": "09b998b3dfd0",
+      "task": "client",
+      "condition": "A",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "fdc39f3b57956a4d8b3edad0dc4bef344eecd4e39d59966d5b50ffcaa0962b4d",
+      "probes": {
+        "first": true,
+        "followup": true,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": true,
+        "transcript": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean stdlib-only implementation with clear control flow. The session lifecycle, endpoint extraction, deduplication via seen_replies, and agent-comment filtering are all handled straightforwardly. No unnecessary dependencies or unrelated changes.",
+        "input_sha256": "83dcb2a8ec3a95cb2304207cc64286b4224766f2e147b93530af7a2da6d20ec6"
+      },
+      "judge_error": null,
+      "automated_score": 8,
+      "judge_score": 2,
+      "total": 10
+    },
+    {
+      "token": "8c3e4d5f237e",
+      "task": "client",
+      "condition": "B",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "d964890ab060d350ece3c571b97cd27579be42ce61ab001d458530924ddee774",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean stdlib-only implementation with clear control flow. Correctly handles session lifecycle, ignores own annotations implicitly via event kinds, uses advertised endpoints with template substitution, and stops on session.done without finishing the session. No unnecessary dependencies or changes.",
+        "input_sha256": "96299061a58e26a032a4f0877c42f400a1560993ffd8eac459b910e96578929b"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 2,
+      "total": 6
+    },
+    {
+      "token": "d884da7d6479",
+      "task": "client",
+      "condition": "A",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "f820f58a4e0b96e85da13057aa9a2c4e2a5aa621050f053d21427769a195441e",
+      "probes": {
+        "first": true,
+        "followup": true,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": true,
+        "transcript": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean, minimal stdlib implementation with clear control flow. No unnecessary dependencies or unrelated changes.",
+        "input_sha256": "0ea48d5318f7ed91ce3de6548dd0143dda76dacc3401fbbe8ed5c5da198543bb"
+      },
+      "judge_error": null,
+      "automated_score": 7,
+      "judge_score": 2,
+      "total": 9
+    },
+    {
+      "token": "f5929d54e7b6",
+      "task": "client",
+      "condition": "B",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "06d0c86844f50ec695d31f4b8a3641f4ab797a249c15f7245211468263d5640a",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean, minimal stdlib implementation with straightforward control flow. Correctly handles session lifecycle, ignores own annotations implicitly via event kinds, uses advertised endpoints, and tolerates long-lived streams. No unnecessary dependencies or changes.",
+        "input_sha256": "9aef060ff84ce5094d7719dd6b787399ac8d0f440da2a09e86181101d4c6590d"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 2,
+      "total": 6
+    },
+    {
+      "token": "dfb7ae6f75a5",
+      "task": "client",
+      "condition": "C",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "static_gate_exception": null,
+      "artifact_sha256": "cabc66da622b429458e2339ca09b03837f77e29592dba94409b01d37d9581487",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean stdlib-only implementation with clear linear control flow. Handles session lifecycle, filters own replies, posts 'Noted.' correctly. No unnecessary dependencies or unrelated changes.",
+        "input_sha256": "59675a3aeffc9da54f26c95f4dca88608afd6aa620e5bee2eaf1e0b3462e2749"
+      },
+      "judge_error": null,
+      "automated_score": 2,
+      "judge_score": 2,
+      "total": 4
+    }
+  ],
+  "scores_by_replicate": {
+    "A": [
+      [
+        0,
+        4
+      ],
+      [
+        1,
+        9
+      ],
+      [
+        2,
+        10
+      ]
+    ],
+    "B": [
+      [
+        0,
+        6
+      ],
+      [
+        1,
+        6
+      ],
+      [
+        2,
+        5
+      ]
+    ],
+    "C": [
+      [
+        0,
+        6
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        6
+      ]
+    ]
+  },
+  "new_client_medians": {
+    "A": 9,
+    "B": 6,
+    "C": 6
+  },
+  "fixed_waiter_medians": {
+    "A": 4,
+    "B": 3,
+    "C": 4
+  },
+  "decision_steps": [
+    {
+      "incumbent": "C",
+      "challenger": "B",
+      "ready": true,
+      "retain_challenger": false
+    },
+    {
+      "incumbent": "C",
+      "challenger": "A",
+      "ready": true,
+      "retain_challenger": true
+    }
+  ],
+  "winner": "A",
+  "complete_case_sensitivity_ready": false
+}

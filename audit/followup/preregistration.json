@@ -1,0 +1,13 @@
+{
+  "registered_before_calls": "2026-12-07T20:34:20+00:00",
+  "primary_protocol_sha256": "ef8e9da285f806dd9900a45019066367045f0d76d93724a54175ba74cf7418fa",
+  "primary_results_sha256": "403c40491d5a333a232a2c56390b0b16b875fdc3df5539364d8279f66262ead9",
+  "scope": "Fresh blinded client-only follow-up; original primary results and waiter observations fixed.",
+  "override": {
+    "old": "exactly the take text Noted.",
+    "new": "exactly the take text `Noted.` inclusive of period",
+    "reason": "Quote the exact literal, including its period, without changing other task requirements."
+  },
+  "design": "Three fresh openai-codex/gpt-6-luna low-thinking calls per A/B/C. Preserve original snapshot construction, blinded judge anthropic/claude-sonnet-4-6, client probes, audit gates, and decision rule. Raw calls and provider config stay private. No provider safety-stop retry. No waiter reruns.",
+  "decision": "Use new client medians and fixed original waiter medians A=4 B=3 C=4. Start C; compare B then A; retain a larger bundle only if its median improves by >=2 on one task and does not decline on the other; require 3 valid scores per cell. Also disclose complete-case policy-stop sensitivity."
+}

@@ -1,6 +1,8 @@
 # Which instructions earned their context at `19612ec`?
 
-**Use C's 41-byte root.** Neither larger bundle met the registered threshold. This is a decision for two tasks, not evidence that domain knowledge never matters. In particular the client result is sensitive to punctuation in the task. The installed `/discuss` entry point is a public interface, not a prerequisite for working on this repository; it remains as a small adapter to executable helpers. That adapter was not the zero-skill C treatment.
+**Current decision (after follow-up): keep the full review guidance.** With the reply text explicitly quoted, nine fresh client runs scored medians of 9 (full), 6 (domain only) and 6 (minimal). The full bundle met the decision rule with the original waiter scores held fixed. The branch therefore restores the original skill and root instructions, except for one dead plan link. None of the 27 trials opened a plan or `llms.txt`; the plan removals and shortened public index remain. This combination with the new helpers was not itself a trial condition. The experiment does not show that every restored sentence helps. See the [follow-up scorecard](followup/REPORT.md).
+
+**Original experiment and branch snapshot at `efb6da7`: use C's 41-byte root.** Neither larger bundle met the registered threshold. This is a decision for two tasks, not evidence that domain knowledge never matters. In particular the client result is sensitive to punctuation in the task. The installed `/discuss` entry point is a public interface, not a prerequisite for working on this repository; it remains as a small adapter to executable helpers. That adapter was not the zero-skill C treatment.
 
 ## Decision and scores
 
