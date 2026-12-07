@@ -1,0 +1,21 @@
+path	lines	claim	class	evidence
+src/lib.rs	59	Use the advertised endpoint map, not a fixed port	E	launch::session_endpoints; tests/cli.rs concurrent real listeners
+src/lib.rs	60	Set activity on open threads only; refresh on lease expiry or conflict; post replying before take	E	src/server/agent_status.rs and tests/browser/thread-activity.mjs; client workflow probed separately
+src/lib.rs	60	Use context before deciding whether to reopen a resolved discussion	J	Requires interpreting the human follow-up
+src/lib.rs	61	Authors can create leading agent annotations and look up block anchors	R	Server thread and block routes
+src/lib.rs	62	Keep takes concise and resolve only after completing the work	J	Completion and answer quality require external evidence
+src/lib.rs	62	Reopen before responding on resolved threads and stop on Done	E	Resolution handlers and live terminal probe
+src/pr/instructions.rs	1-37	Named gh/git command constants are not instructions loaded into the agent context	OUT	Rust data; agent_instructions omits these commands
+src/pr/instructions.rs	44	Discuss rather than the client imports and publishes; agent must not call GitHub or legacy import/result routes	E	src/pr/loader.rs, src/pr/publisher.rs and src/server/pr.rs; agent external tools not constrained by server
+src/pr/instructions.rs	45	Wait for imported changed-file ids; use hunk and row anchors separately	E	PR import event and diff anchor model
+src/pr/instructions.rs	46	Existing review threads retain immutable targets; other comments are read-only	R	PR import and destination types
+src/pr/instructions.rs	49-50	No external publication without inclusion and explicit confirmation of exact preview/head; no standalone PR comments	E	PR session preview, confirmation and head validation in publisher
+src/pr/instructions.rs	51	Ambiguous or outdated targets must not be guessed or duplicated	E	PR publishability and destination validation; semantic ambiguity can require user input
+src/pr/instructions.rs	52	Do not solicit, log, persist or send user GitHub credentials	E	gh-based loader avoids a token parameter; server cannot police arbitrary client output
+src/pr/instructions.rs	55	Context fetch, thinking/renewal/replying/idle, conflict recovery before take	E	Same thread activity protocol as src/lib.rs; wire probes exercise open-thread path
+src/pr/instructions.rs	56	Answer in the review; length and detail depend on the question	J	Conversation-specific judgment
+src/pr/instructions.rs	57	Use resolution attribution and reopen before clarification response	E	Thread resolution and activity routes
+src/pr/instructions.rs	57	Do not resolve promised work	J	Work completion depends on the actual request
+src/pr/instructions.rs	58	Summarize only the requested local conversation	J	Content and relevance require reading the discussion
+src/pr/instructions.rs	59	Submit summary via event callback with exact JSON fields and session authentication	E	PR summary request/response handlers
+src/pr/instructions.rs	60-61	Reviewer owns inclusion, editing, confirmation and cancellation; await Done without publishing	E	PR session state and publisher; external-client side effects outside server control

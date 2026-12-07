@@ -1,0 +1,36 @@
+path	base_bytes	claims	role
+AGENTS.md	21655	100	instructions
+CHANGELOG.md	45474	1	public documentation
+README.md	29361	52	public documentation
+assets/demo/notes.md	759	1	fixture
+assets/demo/plan.md	2010	1	fixture
+config.md	3636	9	public documentation
+docs/demo-fixtures/mockup-src.html	4049	0	media or recording asset
+docs/demo-fixtures/mockup.png	74533	0	media or recording asset
+docs/demo-fixtures/notes.md	334	1	fixture
+docs/demo-fixtures/plan.md	1340	1	fixture
+docs/demo-fixtures/todo.md	201	1	fixture
+docs/demo-script.md	4282	7	public documentation
+docs/demo.gif	2870827	0	media or recording asset
+docs/demo.mp4	2495920	0	media or recording asset
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	32387	40	specification
+docs/plans/demo-mode.md	54524	36	specification
+docs/plans/enter-to-send.md	2213	6	specification
+docs/plans/global-ui-prefs.md	2977	6	specification
+docs/plans/image-pin-review.md	6655	14	specification
+docs/plans/improved-tables.md	1624	8	specification
+docs/plans/live-block-editing-port.md	6736	13	specification
+docs/voice/recording.png	52525	0	media or recording asset
+docs/voice/transcript.png	82387	0	media or recording asset
+evals/performance/README.md	9500	9	public documentation
+evals/performance/fixtures/large.md	50647	1	fixture
+evals/performance/fixtures/small.md	1983	1	fixture
+llms.txt	8258	14	instructions
+skills/discuss/SKILL.md	49318	109	instructions
+skills/discuss/manifest.txt	33	1	executable or package manifest
+skills/discuss/poller.sh	3577	9	executable or package manifest
+skills/discuss/wait-event.sh	2366	6	executable or package manifest
+src/lib.rs	42662	6	compiled runtime instructions (not a treatment)
+src/pr/instructions.rs	8154	14	compiled runtime instructions (not a treatment)
+tests/browser/fixtures/mixed-notes.md	126	1	fixture
+voice.md	8625	17	public documentation

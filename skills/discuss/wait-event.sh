@@ -35,33 +35,46 @@ if ! [[ "$HANDLED" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-# Bound each scan to the file size observed before reading. read succeeds only
-# for newline-terminated records; a partly written JSON event stays pending.
+command -v python3 >/dev/null || { echo 'wait-event requires Python 3' >&2; exit 1; }
+
+# Bound the scan before reading, and parse without re-encoding visible records.
 new_events() {
-  local bytes line
+  local bytes
   [ -f "$EVENTS_FILE" ] || return
   bytes=$(wc -c < "$EVENTS_FILE" 2>/dev/null) || return
   bytes=${bytes//[[:space:]]/}
-  LINES=$HANDLED
-  EVENTS=()
-  while IFS= read -r line; do
-    LINES=$((LINES + 1))
-    [[ "$line" == *'"kind":"prompt.suggest_done"'* ]] || EVENTS+=("$line")
-  done < <(head -c "$bytes" "$EVENTS_FILE" 2>/dev/null | tail -n +"$((HANDLED + 1))")
+  [ "$bytes" != 0 ] || return 1
+  head -c "$bytes" "$EVENTS_FILE" | tail -n +"$((HANDLED + 1))" | python3 -c '
+import json, sys
+
+def invalid_constant(token):
+    raise ValueError(token)
+
+cursor = int(sys.argv[1])
+visible = []
+for line in sys.stdin.buffer:
+    if not line.endswith(b"\n"):
+        break
+    cursor += 1
+    try:
+        event = json.loads(line.decode("utf-8"), parse_constant=invalid_constant)
+    except (ValueError, RecursionError):
+        event = None
+    if not isinstance(event, dict) or event.get("kind") != "prompt.suggest_done":
+        visible.append(line)
+if not visible:
+    sys.exit(1)
+out = sys.stdout.buffer
+out.write(f"LINES={cursor}\n".encode())
+out.writelines(visible)
+' "$HANDLED"
 }
 
 FAIL_COUNT=0
 TICKS=0
-LINES=$HANDLED
-EVENTS=()
 
 while true; do
-  new_events
-  if [ "${#EVENTS[@]}" -gt 0 ]; then
-    echo "LINES=$LINES"
-    printf '%s\n' "${EVENTS[@]}"
-    exit 0
-  fi
+  if new_events; then exit 0; fi
 
   # Check that discuss is still up about every 10 seconds.
   TICKS=$((TICKS + 1))

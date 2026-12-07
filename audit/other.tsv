@@ -1,0 +1,104 @@
+path	lines	claim	class	evidence
+README.md	1-7	Product title, slogan and recording links	OUT	Installed-product overview
+README.md	8-11	Browser review supports documents, PRs, images and websites without a review cloud	R	src/cli.rs; src/lib.rs; src/server/mod.rs
+README.md	13-17	Problem framing for review workflow	OUT	Human-facing motivation
+README.md	19-22	Threads, multi-file, images and diff review supported	R	src/cli.rs; src/server/mod.rs; tests/browser
+README.md	23-25	HTML/live review and rich Markdown supported	R	src/server/pages.rs; src/proxy.rs; src/render.rs
+README.md	26-33	Agent takes, source updates, events, navigation and local-only servers	R	src/server/mod.rs; src/events.rs; src/template.rs
+README.md	37-42	Unix installer downloads release and installs binary/skill links	R	install.sh
+README.md	44-50	Windows installer verifies release, installs wrapper and updates PATH	R	install.ps1
+README.md	52-61	Source install builds release and links skill from checkout	R	install.sh
+README.md	63-65	Update check/install and badge release notes	R	src/update.rs; src/server/pages.rs
+README.md	67-81	Agent skill asks permission before installing and streams events	R	skills/discuss/SKILL.md; installer approval is agent behavior, not binary enforcement
+README.md	83-88	Standalone launch prints loopback URL and supports solo review	R	src/lib.rs; src/launch.rs
+README.md	90-94	Demo has three isolated canned scenarios, no gh/model/history/network; five ports	R	src/server/demo.rs; src/lib.rs
+README.md	96-102	Settings, edit/inspect modes and agent rewrite approval behavior	R	src/template.rs; src/server/prefs.rs; src/server/source.rs
+README.md	104-109	Stdin explicit/automatic; source name, archive folder and interactive exit	R	src/cli.rs; src/history.rs; src/lib.rs
+README.md	111-119	Multi-file navigation, transcript grouping, path uniqueness and stdin limit	R	src/cli.rs; src/transcript.rs; src/template.rs
+README.md	121-130	Image formats, coordinate constraints, pin/region UX and image source limit	R	src/state/types.rs; src/server/threads.rs; src/template.rs
+README.md	132-145	Static HTML sandbox, anchors, asset containment and source replacement	R	src/server/pages.rs; src/server/source.rs; src/template.rs
+README.md	147-152	Add-file path, UTF-8, size and session-mode restrictions	R	src/server/files.rs
+README.md	154-165	Live website proxy origin, redirect behavior, cookie limits, listener ports	R	src/proxy.rs; src/lib.rs
+README.md	165	Agents must mutate Discuss through session API endpoints, never proxy URL	J	Safety/authority instruction for consumers; no product test can force an external agent's endpoint choice
+README.md	167-179	Git diff modes, rendering, metadata and size limit	R	src/cli.rs; src/diff.rs; src/render.rs
+README.md	181-189	PR accepts public full URL, authenticated gh and immutable ref aggregate diff	R	src/cli.rs; src/pr/loader.rs
+README.md	191	Imported overview and anchored inline threads preserve GitHub references	R	src/pr/loader.rs; src/server/pr.rs
+README.md	193	Local PR comments and Viewed state persist without publishing	R	src/server/pr.rs
+README.md	195	Finish editor previews exact text and requires OK before gh publication	R	src/server/pr.rs; src/pr/publisher.rs
+README.md	197	PR disallows extra files/verdicts/Enterprise/token setup; demo simulates publication	R	src/cli.rs; src/server/demo.rs
+README.md	201-212	CLI commands and update variants	R	src/cli.rs; src/update.rs
+README.md	214-226	CLI flags and default values	R	src/cli.rs; src/config.rs
+README.md	228-235	Verdict grammar, quoting, uniqueness and failure code	R	src/cli.rs; src/verdict.rs; shell quoting is user advice
+README.md	241-252	Config precedence and environment key mapping	R	src/config.rs
+README.md	254-265	Process exit code meanings	R	src/lib.rs; src/main.rs
+README.md	269-270	Agents should use emitted endpoint URLs, not derive ports	J	External agent instruction; no local test can guarantee compliance
+README.md	272-278	State, event, version, image and HTML read routes	R	src/server/mod.rs; src/server/pages.rs
+README.md	279-280	Anchor detachment and commentable block routes support source versions	R	src/server/anchors.rs; src/server/blocks.rs
+README.md	281	Thread creation validates file/kind/anchor and optional source version	R	src/server/threads.rs
+README.md	282-285	Separate human replies, agent takes and resolution routes	R	src/server/threads.rs
+README.md	286	Source update strict anchor coverage, HTML limits and live/image rejection	R	src/server/source.rs
+README.md	287	Add HTML file from disk with duplicate/missing error responses	R	src/server/files.rs
+README.md	288-290	PR import, summary and publication-result compatibility callbacks are protected	R	src/server/pr.rs
+README.md	291-292	Done verdict requirements and thread soft deletion	R	src/server/done.rs; src/server/threads.rs
+README.md	297-301	Started event includes endpoint templates and session metadata	R	src/events.rs; src/launch.rs; src/lib.rs
+README.md	302	Created-thread event includes IDs, anchors and origin kind	R	src/server/threads.rs
+README.md	303-306	Reply, resolution, deletion and source-update event payloads	R	src/server/threads.rs; src/server/source.rs
+README.md	307-310	File-added, idle prompt and PR import/summary event semantics	R	src/server/files.rs; src/server/pr.rs; src/server/app_state.rs
+README.md	311-312	PR publication and Done event metadata	R	src/server/pr.rs; src/server/done.rs
+README.md	314	Draft keystrokes and agent takes are SSE-only	R	src/server/drafts.rs; src/server/threads.rs
+README.md	304	Agents should ignore their own agent-thread echoes	J	External event-consumer judgment; product emits echo
+README.md	314-315	Installed skill consumes newline JSON; line readers also work	R	src/events.rs; skills/discuss/SKILL.md
+README.md	317-332	Skill roots and capabilities for launching, monitoring and mutating reviews	R	install.sh; install.ps1; skills/discuss/SKILL.md
+README.md	336	MIT license label	OUT	Human/legal metadata
+CHANGELOG.md	1-229	Historical release notes and changelog format, not current instructions	OUT	Historical version headings and change summaries; avoid treating past release descriptions as mandates
+config.md	1-4	Layered config precedence, omitted keys and unknown-key rejection	R	src/config.rs::Config::resolve; Config::from_toml_str
+config.md	6-15	Voice opt-in and playback/audio-path semantics	R	src/server/audio.rs; src/server/app_state.rs
+config.md	16-27	Transcriber array, literal filepath substitution, no shell or override	R	src/config.rs; src/server/audio.rs::transcribe
+config.md	28-36	UTF-8 stdout, successful exit, 120-second timeout and audio-only fallback	R	src/server/audio.rs::transcribe; transcription_preserves_path_arguments_and_checks_output
+config.md	36-39	Clips retained until session drop; Done archive omits audio	R	src/server/audio.rs; src/transcript.rs
+config.md	39	Consume audio before ending the session	J	Agent must decide when audio was consumed; transcript intentionally drops audio
+config.md	41-53	Engine-specific wrapper steps and no bundled engine	J	External CLI/version-dependent setup, not enforceable by this repository
+config.md	55-57	Review untrusted project config and avoid secret arguments	J	Security judgment requires user/agent review; no static test can establish trust
+config.md	59-71	Config key defaults, env overrides and exact fixed-port binding	R	src/config.rs; src/launch.rs
+voice.md	1-8	Voice workflow and opt-in restrictions	R	src/server/audio.rs; src/template.rs
+voice.md	10-22	Hold/V recording, cancel, browser/file-type restrictions	R	src/template.rs; tests/browser
+voice.md	24-30	Saving state and screenshots are fixed-output UI examples, not accuracy proof	OUT	Human product documentation and illustrative captures
+voice.md	32-44	Wrapper receives audio path, emits UTF-8 stdout and project config overrides	R	src/config.rs; src/server/audio.rs
+voice.md	46-49	Consult upstream rather than assume model flags; review installation plan first	J	External upstream and user approval required
+voice.md	60-63	Parakeet prompt requires authoritative upstream reference and hardware check	J	External agent setup; no repository probe for user's machine/upstream
+voice.md	65-68	Parakeet prompt requires dependencies, model, disk/language plan and approval	J	Approval and model choice require user judgment
+voice.md	70-75	Parakeet wrapper must convert as needed, isolate temp files and keep audio local	E	Missing probe: run proposed wrapper with WebM, spaces and failure paths; repo does not ship wrapper
+voice.md	77-83	Parakeet config backup/merge, override check, real approved sample and fail-closed setup	E	Missing probe: inspect config diff and real-engine sample stdout/timeout; user approval still J
+voice.md	91-95	MLX Whisper prompt consults upstream, verifies compatibility and gets install approval	J	Upstream/machine/user dependent
+voice.md	97-102	MLX wrapper path/output/conversion/temp safety and local-only handling	E	Missing probe: test proposed wrapper with actual browser clip, spaces and failure cleanup
+voice.md	104-109	MLX config backup, project precedence and approved real-sample verification	E	Missing probe: compare saved config and run real engine within 120 s
+voice.md	117-121	whisper.cpp prompt consults current docs, hardware/languages and asks approval	J	External upstream, hardware and approval
+voice.md	123-128	whisper.cpp wrapper conversion, output, quoting, temp cleanup and no remote upload	E	Missing probe: run proposed wrapper on real WebM with spaces and inspect output/network
+voice.md	130-137	whisper.cpp config backup, precedence, sample timeout and fail-closed setup	E	Missing probe: config diff plus real engine/timeout check
+voice.md	140-157	Troubleshooting, privacy and native-audio attachment caveats	R	src/server/audio.rs; src/config.rs; model/harness compatibility is external
+voice.md	153-157	Only use trusted commands; local setup alone does not forbid exfiltration	J	Trust/privacy decisions require external review
+README.md	141-145	Save updated HTML to disk before pushing it; server update stays in memory	J	Save-first is external workflow; server does not persist source
+docs/demo-script.md	1-3	Recording must derive from real bundled demo, not mock/hand edit	E	Existing pipeline demo/Makefile and demo/record.mjs; missing provenance probe for checked-in media
+docs/demo-script.md	5-11	Rebuild requires listed tools and make target	E	Existing demo/Makefile target; missing automated prerequisite/versions check
+docs/demo-script.md	13-21	Recorder builds release, runs Playwright/VHS, stitches mp4/gif and budgets GIF	E	demo/Makefile; demo/record.mjs; demo/stitch.sh; src/server/demo.rs::embedded_demo_binaries_fit_the_asset_size_budget
+docs/demo-script.md	23	Runtime demo must need no external tools/auth/model/network	R	src/server/demo.rs; src/lib.rs; no complete offline end-to-end probe identified
+docs/demo-script.md	25-38	Ten scripted scenes must visibly demonstrate tour, PR and local app	E	demo/record.mjs scripted scenes; missing automated visual/content coverage for every stated acceptance observation
+docs/demo-script.md	40-49	Check codecs, dimensions, sizes and embedded GIF budget before committing	E	Existing ffprobe/wc commands and src/server/demo.rs asset-size test; missing committed-media CI probe
+docs/demo-script.md	51-52	Watch both media files and judge captions/PR/local-app scenes visually	J	Human perceptual acceptance; no mechanical proof of readability
+evals/performance/README.md	1-3	V1 workloads must remain frozen; use new version if changed	E	Existing evals/performance/fixtures/script.json and compare.mjs hashes; missing immutable baseline fixture checksum/version gate
+evals/performance/README.md	5-19	Run with real binary, fixed environment and comparable metadata; retain raw local artifacts	E	Existing evals/performance/run.mjs and compare.mjs; no trials run for this audit
+evals/performance/README.md	20-24	Measures hydrated page/stdout/SSE with clock-isolated metrics, warmups and no pass thresholds	R	evals/performance/run.mjs; evals/performance/compare.mjs
+evals/performance/README.md	26-33	Captured local baseline numbers are historical, machine-specific, dirty and not thresholds	OUT	Historical observation; ignored raw artifact not bundled
+evals/performance/README.md	35-38	Delayed v3 uses fixed schedule, correct-thread verification and rejects unsupported advertised activity	E	evals/performance/delayed.mjs; fixtures/delayed.json; missing external binary compatibility probe in audit
+evals/performance/README.md	39	Hold custom fixture/hash, compare matching versions/schedules and do not overwrite v1	E	evals/performance/compare.mjs enforces metadata compatibility; missing immutable v1 workload guard
+evals/performance/README.md	40-42	Delayed metrics exclude model speed and cross-process clock subtraction	R	evals/performance/delayed.mjs; evals/performance/compare.mjs
+evals/performance/README.md	44-50	Historical v2 figures are obsolete; never fabricate v3 comparisons or speedup claims	J	Reporting integrity judgment; no compatible v3 baseline is bundled
+evals/performance/README.md	52-54	Future profiling needs separate instrumented build and cannot compare to release timings	J	Future methodology guidance; suite does not run profiler
+assets/demo/plan.md	1-48	Synthetic payment-plan document, not instructions to this agent	OUT	Demo session fixture; retries/rollout targets concern fictional reviewed document
+assets/demo/notes.md	1-7	Synthetic provider notes and retry-budget text	OUT	Demo session input, not project policy
+docs/demo-fixtures/plan.md	1-42	Previous synthetic payment plan used as demo fixture	OUT	Demo fixture, not a rule about real payment systems
+docs/demo-fixtures/notes.md	1-5	Previous fictional brownout notes	OUT	Demo fixture content
+docs/demo-fixtures/todo.md	1-6	Fictional feature-flag/checklist instructions within review fixture	OUT	Demo fixture; imperatives are sample document content
+evals/performance/fixtures/small.md	1-88	Repeated deterministic review paragraphs for small workload	OUT	Performance input fixture, not agent guidance
+evals/performance/fixtures/large.md	1-2244	Repeated deterministic review paragraphs for large workload	OUT	Performance input fixture, not agent guidance
+tests/browser/fixtures/mixed-notes.md	1-9	Four sample paragraphs used by browser tests	OUT	Browser fixture, not operational instructions

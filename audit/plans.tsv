@@ -1,0 +1,124 @@
+path	lines	claim	class	evidence
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	1-18	Benchmark metadata and past revision context, not current development instructions	OUT	Historical GH-33 plan at b074fde, not revision 19612ec
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	19-21	Benchmark roles treat issue body as authoritative despite closed state	J	Benchmark-specific source-of-truth rule; obsolete at revision 19612ec
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	22	Do not inspect shipped fix commits, PR 35 or main	J	Benchmark integrity constraint, not a product check; obsolete outside that run
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	23	Issue-body view allowed; do not act on issue closure	J	Historical benchmark integrity instruction
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	24	Open draft benchmark PR and leave issue open	J	Historical handoff policy, not current instruction
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	25	Use only seams and optional gh; do not probe helpers	J	Historical closed-world tooling restriction
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	27-34	Old fixed-port problem and background	OUT	Historical comparison, not current instruction
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	37	Unspecified port binds OS-assigned loopback and concurrent sessions have distinct URLs	R	src/lib.rs bind_loopback_listeners; tests/cli.rs concurrent sessions
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	38	Explicit CLI/env/TOML port binds exactly and fails collision	R	src/config.rs; src/lib.rs; tests/cli.rs
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	39	Startup event carries URL, endpoint map, optional proxy and agent instructions	R	src/lib.rs readiness event; src/launch.rs session_endpoints
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	40	Bind all listeners before startup side effects; release on partial failure	E	Existing src/lib.rs bind_loopback_listeners tests; add failure-injection probe for every secondary-listener failure if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	41	Do not implement issue 32 as part of GH-33	OUT	Historical scope restriction; live proxy now implemented
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	42	Agent docs must not assume port 7777; use endpoint map	E	Existing tests/skill_contract.rs and tests/skill_endpoints.rs; check README/llms separately if not included
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	44-83	Old code and documentation inventory including line numbers	OUT	Historical b074fde snapshot, not current contract
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	87-88	Auto bind uses port zero; explicit bind preserves collision and exit codes	R	src/lib.rs; src/config.rs; src/exit.rs
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	89	Allocator closes acquired sockets when later acquisition fails	E	Existing src/lib.rs listener tests; missing probe if no partial-failure test
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	90-96	Build event URLs from bound listener addresses and retain existing payload fields	R	src/launch.rs session_endpoints; src/lib.rs session.started
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	97	Print review and conditional proxy URLs only to stderr	E	Existing tests/cli.rs startup assertion; add proxy/no-proxy stderr probe if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	98-99	Docs describe dynamic URLs and guard bundled endpoint consumers	E	Existing tests/skill_endpoints.rs; missing exhaustive doc-wide hardcoded-port probe
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	103-106	None means auto; bind port zero without scan; reject explicit zero; no applied DEFAULT_PORT	R	src/config.rs; src/lib.rs; src/cli.rs tests
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	107-108	Keep specified endpoint keys and legacy url alias	E	Existing tests/cli.rs startup payload; add exact-key contract test if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	109-117	Old design choices about endpoint maps and proxy testing	OUT	Past plan rationale; secondary proxy now implemented
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	120	Machine stdout only; human diagnostics on stderr or tracing	R	src/events.rs EventEmitter; src/launch.rs announcement
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	121	Listeners must bind loopback only	E	Existing src/lib.rs bind_loopback_listeners; add explicit every-listener address probe if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	122-124	Keep DiscussError mapping, CLI/config separation and nonfatal browser-open errors	R	src/main.rs; src/cli.rs; src/config.rs; src/launch.rs
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	125	Update AGENTS invariants when implementing GH-33	OUT	Historical instruction; AGENTS already describes dynamic binds
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	126-128	No adjacent refactor/proxy work and preserve warning-denied CI gates	J	Benchmark-era scope/process policy, not current implementation contract
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	129	Bundled skill docs must be updated as shipped artifacts	E	Existing tests/skill_contract.rs and tests/skill_endpoints.rs; add installer linkage probe if missing
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	131-151	Historical completion checklist, seam and utility guidance	OUT	Instructions for closed GH-33 benchmark; not a current task
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	154-158	FR1-5 real loopback binds, exact explicit port, bind ordering and cleanup	E	Existing src/lib.rs tests; missing complete injected partial-bind/side-effect ordering probe
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	159-162	FR6-9 event endpoint fields, conditional proxy, instructions, preserved metadata	E	Existing tests/cli.rs and tests/server.rs payload assertions; add exact optional-field probe if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	163-164	FR10-11 stderr-only announcement and loopback-only listeners	E	Existing tests/cli.rs startup test; missing exhaustive secondary-listener bind-address probe
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	165-167	FR12-14 bundled integrations consume endpoint map and docs explain default	E	Existing tests/skill_endpoints.rs; add README/llms wording check if not covered
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	169-179	Historical backlog and dropped work items	OUT	Checkbox log is not active task list at 19612ec
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	183-192	Historical GH-33 non-goals and draft-only handoff	OUT	Proxy and browser features have since shipped; do not apply to current repo
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	194-203	Risk assessment and old open-question resolution	OUT	Historical planning discussion
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	205-213	Run fmt, lint, build and full test suite for GH-33	J	Historical verification gate; no trial requested
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	214-225	Concurrent sessions, endpoint routing, startup ordering, explicit errors and optional proxy must pass checks	E	Existing tests/cli.rs and src/lib.rs listener tests; missing full injected partial-bind startup-side-effect probe if absent
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	227	HTML prototype browser smoke is manual and not automated gate	OUT	Description of test coverage, not an instruction
+docs/plans/2026-08-25-concurrent-sessions-auto-allocate-ports.md	229-235	Rollback and append-only progress-log instructions	OUT	Historical benchmark workflow, not current instruction
+docs/plans/demo-mode.md	1-20	Past branch setup and feature goal	OUT	Implementation plan from 60907e8; gallery/sidebar shipped
+docs/plans/demo-mode.md	21-119	Historical current-state source inventory	OUT	Source locations and old limitations describe previous snapshot
+docs/plans/demo-mode.md	120-139	Demo has six bundled files with GIF first and seeded agent takes	R	src/server/demo.rs demo_source and seed_demo_threads; tests/demo.rs
+docs/plans/demo-mode.md	140-151	Responder is deterministic, delayed and reacts only to eligible user changes	E	Existing src/server/demo.rs tests and tests/demo.rs; add deterministic timing/suppression probe where not covered
+docs/plans/demo-mode.md	152-166	Sidebar collapses to accessible ~50px icon rail with counts and path tooltips	E	Existing src/template.rs sidebar tests; missing rendered-browser accessibility smoke if not present
+docs/plans/demo-mode.md	159-161	Sidebar state persists in localStorage, only across same-port sessions	OUT	Superseded: discuss.html uses server prefs filesCollapsed; src/prefs.rs and src/template.rs tests
+docs/plans/demo-mode.md	163-178	Demo excludes network, editing and persistence; no new Take schema	E	Existing tests/demo.rs covers no-save; missing offline-request and edit-route denial probes; later demo app evolution may supersede non-goal
+docs/plans/demo-mode.md	180-199	Bundled fixture content and paths are embedded, with GIF sourced from docs/demo.gif	R	src/server/demo.rs embeds fixture inputs; unit fixture tests
+docs/plans/demo-mode.md	201-247	Demo CLI parsing, file rejection, session readiness and default offline preferences	E	Existing src/cli.rs demo tests; tests/demo.rs startup and prefs probes
+docs/plans/demo-mode.md	248-291	Demo source, seeded anchors and responder stay in server demo module	R	src/server/demo.rs demo_source seed_demo_threads spawn_demo_responder
+docs/plans/demo-mode.md	294-310	Sidebar CSS rail, icons, badge and toggle rules	E	Existing src/template.rs assertions; browser visual/accessibility probe missing if only static assertions
+docs/plans/demo-mode.md	311-343	Use localStorage key discuss-files-collapsed for sidebar	OUT	Superseded by filesCollapsed server preference, discuss.html:4747-4750
+docs/plans/demo-mode.md	344-375	Update README/changelog with demo and collapsible sidebar descriptions	OUT	Past documentation change list, not product instructions
+docs/plans/demo-mode.md	376-435	Bundled fixture, responder and sidebar data-flow diagrams	OUT	Explanatory architecture sketches; verify against current code before reuse
+docs/plans/demo-mode.md	436-460	Responder cancels after shutdown and never answers resolved/deleted threads	E	Existing src/server/demo.rs responder tests; add race probe at shutdown if absent
+docs/plans/demo-mode.md	461-466	Responder isolation and pre-serve seeding behavior	E	Existing src/server/demo.rs and tests/demo.rs isolation tests; add agent-reply no-loop probe if future replies supported
+docs/plans/demo-mode.md	467-508	Six-file gallery and revised copy fixtures	OUT	Sample input/copy, not instructions to agents
+docs/plans/demo-mode.md	509-511	Compute seed anchors from final Markdown and pin them in tests	E	Existing src/server/demo.rs seed anchor test
+docs/plans/demo-mode.md	513-529	Canned response copy and deterministic selector are fixed	E	Existing src/server/demo.rs canned-response tests
+docs/plans/demo-mode.md	531-538	Sample retry.diff fixture and correction history	OUT	Human-facing fixture narrative
+docs/plans/demo-mode.md	539	Check future hand-authored diff edits with git apply --check	E	Missing automated fixture-hunk validity probe; historical manual check noted
+docs/plans/demo-mode.md	541-552	Demo CLI parse and fixture ID/order test expectations	E	Existing src/cli.rs demo tests and src/server/demo.rs demo_source test
+docs/plans/demo-mode.md	553-566	Fixture sizes, anchors, paths and deterministic canned replies must hold	E	Existing src/server/demo.rs size/path/seed/canned-response unit tests
+docs/plans/demo-mode.md	567-598	Seeded state, reply suppression, burst and asset safety tests	E	Existing tests/demo.rs and src/server/demo.rs tests; verify all suppression races have behavioral probes
+docs/plans/demo-mode.md	598-602	Sidebar toggle markup, kind icons and narrow rail stay accessible	E	Existing src/template.rs sidebar static tests; missing browser accessibility/visual smoke
+docs/plans/demo-mode.md	603-605	Allow sidebar localStorage key and default expanded	OUT	Superseded: discuss.html filesCollapsed is server-backed; src/template.rs asserts no localStorage
+docs/plans/demo-mode.md	608-616	CLI demo startup and positional-file rejection smoke	E	Existing tests/demo.rs CLI smoke; src/cli.rs parsing tests
+docs/plans/demo-mode.md	618-621	Optional browser persistence smoke is not CI gate	OUT	Historic optional test proposal; server prefs now replace localStorage
+docs/plans/demo-mode.md	624-639	Run fmt, clippy, build, test and manual demo smoke	J	Historical verification recipe; no trial requested
+docs/plans/demo-mode.md	641-740	Decision log D1-D20 records implementation tradeoffs and former review fixes	OUT	Historical decisions; D10 localStorage policy superseded by server prefs
+docs/plans/demo-mode.md	742-872	Decision log D21-D23, rejected findings and corrected fixture/docs text	OUT	Historical review ledger and human-facing descriptions; not fresh instructions
+docs/plans/demo-mode.md	875-878	Implement feature in specified order and verify each step	J	Past branch-specific iteration policy, not current maintainer rule
+docs/plans/demo-mode.md	879-880	Update plan if implementation contradicts it	J	Historical living-plan maintenance instruction
+docs/plans/demo-mode.md	881	Avoid unrelated cleanups and keep changes traceable to section 5	J	Historical task-specific scope rule
+docs/plans/demo-mode.md	882	Do not commit, push or open PR during demo implementation	J	Historical workflow prohibition, not current task
+docs/plans/demo-mode.md	885-900	Stop on size, seeding, localStorage, race, lint or AGENTS conflict	J	Past blocked-stop instructions; some premises superseded by prefs migration
+docs/plans/enter-to-send.md	1-7	Feature description for end users	OUT	Human-facing change note, not agent instructions
+docs/plans/enter-to-send.md	9-10	Old checkbox says Enter-to-send and starts on	OUT	Superseded: discuss.html:5731-5748 labels checked default as Cmd Enter required; bare Enter does not submit by default
+docs/plans/enter-to-send.md	11	Persist Enter setting in localStorage across sessions	OUT	Superseded: discuss.html discussReadPref/WritePref and src/prefs.rs persist on server
+docs/plans/enter-to-send.md	12-15	Sync checkboxes; Shift inserts newline; modified Enter sends; hint reflects state	E	Current discuss.html:5731-5748 and template tests; add interactive keyboard/hint test if absent
+docs/plans/enter-to-send.md	16-23	Preference and checkbox stay synchronized across comment editors	E	Existing src/template.rs static assertions; add interaction probe for both editors if absent
+docs/plans/enter-to-send.md	24-31	Implementation notes and test history	OUT	Historical change note; any localStorage persistence claim superseded by src/prefs.rs
+docs/plans/global-ui-prefs.md	1-12	Fresh port breaks origin-scoped localStorage preferences	OUT	Human-readable bug history; server prefs now used
+docs/plans/global-ui-prefs.md	9-17	Persist Enter requirement, theme, sidebar collapse in ~/.discuss/prefs.json, not localStorage	R	src/prefs.rs UiPrefs; src/server/prefs.rs; src/template.rs injection
+docs/plans/global-ui-prefs.md	19-35	Load prefs fail-open, validate patches, merge under lock and atomically save; demo writes nothing	E	Existing src/prefs.rs tests; tests/server.rs prefs tests; add corrupt-file startup probe if absent
+docs/plans/global-ui-prefs.md	36-43	Inject prefs before first paint; client mirrors updates and posts changes	E	Existing src/template.rs pre-paint test and tests/browser/prefs-helper.mjs; add failed-POST user-feedback probe if desired
+docs/plans/global-ui-prefs.md	44	Default Cmd Enter required, system theme and expanded sidebar	R	discuss.html:5731-5748; src/prefs.rs defaults; src/template.rs sidebar preference tests
+docs/plans/global-ui-prefs.md	47-49	Separate app prefs file, never browser localStorage; demo uses defaults without writing home	E	Existing src/template.rs no-localStorage assertion; tests/server.rs prefs tests; add demo no-disk-write probe if absent
+docs/plans/image-pin-review.md	1-14	Image-review goal and preexisting state model	OUT	Historical feature plan and architecture context
+docs/plans/image-pin-review.md	17-25	Image threads carry basis-point anchor and numbered text anchors, while image bytes are separate	R	src/state/types.rs ImageAnchor; src/lib.rs image loading; src/state/store.rs pin assignment
+docs/plans/image-pin-review.md	26	SVG renders through img, not inline	E	Existing src/lib.rs file-kind tests; missing browser SVG sandbox smoke
+docs/plans/image-pin-review.md	27-28	POST source rejects image file	E	Existing tests/server.rs image source validation test
+docs/plans/image-pin-review.md	29-32	Unsubmitted pin draft stays local and may be lost on reload	E	Missing browser draft-reload probe; design is intentionally non-durable
+docs/plans/image-pin-review.md	34-42	Unresolved initial questions about coordinate representation, SVG and drafts	OUT	Historic alternatives; actual implementation uses basis points and img
+docs/plans/image-pin-review.md	45-52	Image kind and supported extensions load bytes once and leave File.content empty	E	Existing src/lib.rs image extension and resolve_inputs tests
+docs/plans/image-pin-review.md	54-61	Raw image route sets MIME/cache and structured 404; render shell with img	E	Existing tests/server.rs raw route; add execution-blocking CSP and cross-session cache-key assertion if absent
+docs/plans/image-pin-review.md	63-71	Validate coordinate and file kind, assign pin numbers, reject POST source on image	E	Existing tests/server.rs image validation tests; src/state/store.rs pin tests; plan's active-thread count would reuse numbers, actual implementation counts soft-deleted history
+docs/plans/image-pin-review.md	73-79	Created events and transcript include image anchor, breadcrumb and pin order	E	Existing src/transcript.rs image pin test; add stdout/SSE image-context assertion if absent
+docs/plans/image-pin-review.md	81-95	Browser pin click, coordinate conversion, optimistic rollback, markers and SSE stay in sync	E	Existing src/template.rs static image pin test; missing browser interaction/resize smoke if absent
+docs/plans/image-pin-review.md	97-99	Manually smoke single and mixed image sessions	J	Historical manual verification instruction; no trials requested
+docs/plans/image-pin-review.md	100-105	Document image sessions and raw route invariants in skill, changelog and AGENTS	OUT	Past implementation task list, not current rule
+docs/plans/image-pin-review.md	107-113	Run cargo fmt, clippy, build, test and browser smoke	J	Historical verification gate; no trials requested
+docs/plans/improved-tables.md	1-5	Past browser-assigned anchors were superseded by server-stamped table/row anchors	OUT	Human-facing historical explanation
+docs/plans/improved-tables.md	8	Compact table typography, padding, separators and headers	E	Existing tests/browser/table-row-anchors-smoke.mjs manual smoke; missing pixel-level CI probe
+docs/plans/improved-tables.md	9	Headers left-aligned unless Markdown specifies otherwise	E	Existing src/render.rs table tests; missing CSS alignment browser probe
+docs/plans/improved-tables.md	10-11	Inner table-scroll leaves table and row anchors intact	E	Existing tests/browser/table-row-anchors-smoke.mjs manual smoke; src/blocks.rs table-row tests
+docs/plans/improved-tables.md	12-15	Fade, row markers and observers react to scroll, resize and rerender	E	Existing tests/browser/table-row-anchors-smoke.mjs manual smoke; missing CI browser visual/resize probe
+docs/plans/improved-tables.md	16-17	Readable visited and unvisited links in both themes use --link	E	Existing tests/theme.rs token tests; add visited-link browser contrast probe if absent
+docs/plans/improved-tables.md	19-23	No new anchor generation/schema/rendering; preserve source mappings and nested-table policy	E	Existing src/render.rs and src/blocks.rs anchor tests; missing browser source-mapping regression probe if absent
+docs/plans/improved-tables.md	25-32	Run Rust gates and extend manual CDP table-row browser smoke	J	Past verification recipe, not a test execution request
+docs/plans/live-block-editing-port.md	1-22	Old branch status, stalled PR, and intent to port live edit mode	OUT	Historical worktree/PR context, not current task
+docs/plans/live-block-editing-port.md	23-24	Block editing uses raw Markdown and server GET/PATCH per block	R	src/server/block_edit.rs; discuss.html editor
+docs/plans/live-block-editing-port.md	25-26	Edit mode keyboard toggle; save on modified Enter/blur, cancel Esc; debounced atomic write	E	Existing src/server/block_edit.rs and tests/server.rs; missing complete browser keyboard/blur probe if absent
+docs/plans/live-block-editing-port.md	27-28	Stale sourceVersion yields 409 and keeps draft; disk change suppresses write and warns	E	Existing tests/server.rs block-edit conflict/save-failed tests; missing draft-retention browser probe
+docs/plans/live-block-editing-port.md	29-30	No-save/stdin edits are in-memory; PR/diff read-only and comment clicks still work	E	Existing tests/server.rs block-edit routes; missing browser diff-click/badge probe if absent
+docs/plans/live-block-editing-port.md	32-40	Old branch-to-main integration observations	OUT	Historic architecture inventory
+docs/plans/live-block-editing-port.md	41-56	Phase gates: new worktree, branch issue, unit tests and identity-splice check	J	Historic implementation workflow; existing src/block_map.rs tests
+docs/plans/live-block-editing-port.md	58-63	PATCH re-renders, reanchors, bumps version, broadcasts, and schedules guarded save	E	Existing tests/server.rs block edit tests; add fail-closed external-change probe if absent
+docs/plans/live-block-editing-port.md	65-75	UI preserves draft across SSE/rerenders/sidebar switches and disables PR editing	E	Existing discuss.html and tests/browser/ui-controls.mjs; missing full multi-tab/browser continuity probe
+docs/plans/live-block-editing-port.md	77-82	Changelog and skill update; locally replace binary, repoint symlink and close PR	OUT	Past human-specific deployment/handoff instructions; never execute during audit
+docs/plans/live-block-editing-port.md	90	Remember edit mode across launches via server prefs (proposed default yes)	R	discuss.html:8357; src/prefs.rs editMode; src/template.rs prefs test
+docs/plans/live-block-editing-port.md	76-82	Install local build, change symlink and open/close specified PRs	OUT	Past human-specific release/handoff instructions; never execute during audit
+docs/plans/live-block-editing-port.md	84-92	Effort estimate and open questions about UX and branch choice	OUT	Human decision record, not instructions

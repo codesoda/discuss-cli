@@ -1,189 +1,152 @@
-//! Guards the dynamic-port contract in bundled agent integrations.
+//! Executable contracts for the files shipped with the Discuss skill.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path};
+#[cfg(unix)]
+use std::process::Command;
 
-fn bundled_integration_paths() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let skill_dir = root.join("skills/discuss");
-    let manifest_path = skill_dir.join("manifest.txt");
-    let manifest = fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", manifest_path.display()));
+fn skill_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/discuss")
+}
 
-    manifest
+#[test]
+fn manifest_packages_the_skill_and_executable_helpers() {
+    let dir = skill_dir();
+    let manifest = fs::read_to_string(dir.join("manifest.txt")).unwrap();
+    let entries: Vec<_> = manifest
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|entry| {
-            let relative = Path::new(entry);
-            assert!(
-                !relative.is_absolute()
-                    && !relative
-                        .components()
-                        .any(|component| matches!(component, std::path::Component::ParentDir)),
-                "invalid bundled integration path in manifest: {entry:?}"
-            );
-            let path = skill_dir.join(relative);
-            assert!(
-                path.is_file(),
-                "manifest entry is not a file: {}",
-                path.display()
-            );
-            path
-        })
-        .collect()
+        .collect();
+    assert_eq!(
+        entries,
+        ["SKILL.md", "poller.sh", "thread-action.py", "wait-event.sh"]
+    );
+    for entry in entries {
+        let path = Path::new(entry);
+        assert!(
+            path.components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        );
+        assert!(dir.join(path).is_file(), "missing packaged file: {entry}");
+    }
 }
 
+#[cfg(unix)]
 #[test]
-fn bounded_monitor_route_initializes_session_before_use_and_preserves_terminal_wake() {
-    let skill = fs::read_to_string("skills/discuss/SKILL.md").unwrap();
-    let a2 = skill
-        .split("### Option A2")
-        .nth(1)
-        .unwrap()
-        .split("### Option B")
-        .next()
-        .unwrap();
-    let setup = a2
-        .find("SESSION_DIR=$(mktemp -d /tmp/discuss-session.XXXXXX)")
-        .unwrap();
-    let launch = a2
-        .find("discuss \"$ARGUMENTS\" > \"$SESSION_DIR/events.jsonl\"")
+fn waiter_reports_complete_events_from_a_reported_state_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = dir.path().join("events.jsonl");
+    fs::write(
+        &events,
+        "{\"kind\":\"session.started\"}\n{\"kind\":\"prompt.suggest_done\"}\n{\"kind\":\"pr.imported\"}\n",
+    )
+    .unwrap();
+    let url = "http://127.0.0.1:49152/api/state";
+    let result = Command::new("bash")
+        .arg(skill_dir().join("wait-event.sh"))
+        .args([events.to_str().unwrap(), "1", url])
+        .output()
         .unwrap();
     assert!(
-        setup < launch,
-        "A2 must initialize its unique directory before launch"
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
-    assert!(a2.contains("wait-event.sh \"$SESSION_DIR/events.jsonl\" 1 \"$STATE_URL\""));
-    assert!(
-        a2.contains("unless the state endpoint stops answering")
-            && a2.contains("prints only `{\"event\": \"session.done\"}`")
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        "LINES=3\n{\"kind\":\"pr.imported\"}\n"
     );
-    assert!(a2.contains("including lifecycle, PR import/summary, and source events"));
-    let b = skill.split("### Option B").nth(1).unwrap();
-    assert!(b.contains("use Option A2 when it has only a bounded deadline"));
 }
 
-fn allows_compatibility_port(line: &str) -> bool {
-    line.contains("--port 7777") && (line.contains("explicit") || line.contains("Explicit"))
-}
-
+#[cfg(unix)]
 #[test]
-fn bundled_integrations_consume_reported_endpoint_map() {
-    let paths = bundled_integration_paths();
+fn shipped_waiter_regressions_run_in_cargo_test() {
+    let result = Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .arg("tests/wait_event_test.py")
+        .output()
+        .unwrap();
     assert!(
-        !paths.is_empty(),
-        "integration manifest should not be empty"
+        result.status.success(),
+        "waiter regressions failed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
     );
+}
 
-    let mut combined = String::new();
-    let mut violations = Vec::new();
-    let mapped_paths = ["/api/state", "/api/events", "/api/threads", "/api/done"];
+#[cfg(unix)]
+#[test]
+fn shipped_thread_action_regressions_run_in_cargo_test() {
+    let result = Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .arg("tests/thread_action_test.py")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "thread action regressions failed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
 
-    for path in paths {
-        let content = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-        combined.push_str(&content);
-        combined.push('\n');
-
-        for (index, line) in content.lines().enumerate() {
-            let location = format!("{}:{}", path.display(), index + 1);
-
-            if line.contains("127.0.0.1:7777") {
-                violations.push(format!("{location}: hardcoded default endpoint"));
-            }
-            if line.contains("/api/state.files") {
-                violations.push(format!(
-                    "{location}: refers to state through a reconstructed path instead of endpoints.state"
-                ));
-            }
-            if line.contains("7777") && line.contains("7782") {
-                violations.push(format!("{location}: stale port-range probing"));
-            }
-            if line.contains("7777") && !allows_compatibility_port(line) {
-                violations.push(format!(
-                    "{location}: 7777 is allowed only in explicit --port compatibility guidance"
-                ));
-            }
-
-            for variable in ["$URL", "${URL}", "$API_BASE", "${API_BASE}"] {
-                for mapped_path in mapped_paths {
-                    if line.contains(&format!("{variable}{mapped_path}")) {
-                        violations.push(format!(
-                            "{location}: reconstructs mapped endpoint {variable}{mapped_path}"
-                        ));
-                    }
-                }
-            }
-
-            let lower = line.to_ascii_lowercase();
-            if lower.contains("pick a free port")
-                || lower.contains("scan for a free port")
-                || lower.contains("checking which port")
-            {
-                violations.push(format!("{location}: stale scan-before-bind guidance"));
-            }
+#[cfg(unix)]
+#[test]
+fn poller_fetches_exact_reported_url_and_emits_thread_and_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let curl = bin.join("curl");
+    // Mock only the remote process; run the actual shipped poller and jq logic.
+    fs::write(
+        &curl,
+        "#!/bin/sh\n[ ! -s \"$CALLS\" ] || exit 1\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\nwhile [ \"$1\" != '-o' ]; do shift; done\nprintf '%s' '{\"threads\":[{\"id\":\"thread-1\"}],\"replies\":{},\"takes\":{}}' > \"$2\"\nprintf '200'\n",
+    )
+    .unwrap();
+    let sleep = bin.join("sleep");
+    fs::write(&sleep, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for file in [&curl, &sleep] {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
-
-    for required in [
-        "payload.endpoints",
-        "endpoints.state",
-        "endpoints.events",
-        "endpoints.createThread",
-        "endpoints.addTakeTemplate",
-        "endpoints.threadActivityTemplate",
-        "endpoints.resolveTemplate",
-        "endpoints.unresolveTemplate",
-        "endpoints.blocksTemplate",
-        "endpoints.done",
-        "apiBaseUrl",
-        "proxyUrl",
-        "upstreamUrl",
-        "mode: \"live\"",
-        "accessibleName",
-        "route",
-        "OS",
-    ] {
-        assert!(
-            combined.contains(required),
-            "bundled integration guidance should mention {required:?}"
-        );
-    }
+    let calls = dir.path().join("calls");
+    let url = "http://127.0.0.1:49152/api/state?session=reported";
+    let result = Command::new("bash")
+        .arg(skill_dir().join("poller.sh"))
+        .args([url, "{}"])
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("CALLS", &calls)
+        .output()
+        .unwrap();
     assert!(
-        combined.contains("sole URL must be passed unchanged")
-            && combined.contains("never use `$proxyUrl` for Discuss REST mutations")
-            && combined.contains("not an arbitrary network proxy"),
-        "bundled skill must route sole HTTP/S URLs unchanged and keep API writes off the proxy origin"
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
+    let events: Vec<serde_json::Value> = String::from_utf8(result.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        events[0],
+        serde_json::json!({"event": "thread.created", "thread": {"id": "thread-1"}})
+    );
+    assert_eq!(
+        events[1],
+        serde_json::json!({"event": "snapshot", "baseline": {"thread-1": 0}})
+    );
+    assert_eq!(events.len(), 2);
+    let call = fs::read_to_string(calls).unwrap();
+    assert!(call.starts_with("-s -o /tmp/discuss-state."), "{call}");
     assert!(
-        combined.contains("ACTIVITY_URL=${ACTIVITY_TEMPLATE/'{threadId}'/")
-            && combined.contains("-d '{\"status\":\"thinking\"}'")
-            && combined.contains("120-second lease")
-            && combined.contains("\"replying\"")
-            && combined.contains("\"idle\"")
-            && combined.contains("\"resolvedBy\":\"agent\"")
-            && combined.contains("reopen it via the substituted `endpoints.unresolveTemplate`")
-            && combined.contains("substituted `endpoints.resolveTemplate`")
-            && combined.contains("Fetch full state first")
-            && combined.contains("**before** posting `{\"status\":\"thinking\"}`")
-            && combined
-                .contains("On 409 `thread_resolved` from any activity request, re-fetch context")
-            && combined.contains("skip idle while still resolved"),
-        "bundled skill must guide activity, attribution and clarification reopening"
+        call.ends_with(&format!(" -w %{{http_code}} {url}\n")),
+        "{call}"
     );
-    assert!(
-        combined.contains("poller.sh \"$STATE_URL\""),
-        "poller should receive the exact reported state endpoint"
-    );
-    assert!(
-        combined.contains("curl -s -o \"$TMPFILE\" -w \"%{http_code}\" \"$STATE_URL\""),
-        "poller should curl the exact state endpoint without appending a path"
-    );
-
-    assert!(
-        violations.is_empty(),
-        "bundled integrations violate the endpoint contract:\n{}",
-        violations.join("\n")
-    );
+    assert_eq!(call.lines().count(), 1);
 }

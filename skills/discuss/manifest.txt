@@ -1,3 +1,4 @@
 SKILL.md
 poller.sh
+thread-action.py
 wait-event.sh

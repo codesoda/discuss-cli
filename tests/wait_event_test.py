@@ -56,6 +56,25 @@ class WaitEventTests(unittest.TestCase):
             '{"kind":"pr.summary.requested"}', '{"kind":"source.updated"}',
         ])
 
+    def test_only_top_level_idle_kind_is_suppressed(self):
+        real = b' {"kind":"thread.created"} '
+        cases = [
+            (b'{"kind":"prompt.suggest_done"}', []),
+            (b'{ "kind" : "prompt.suggest_done" }', []),
+            (br'{"k\u0069nd":"prompt.suggest_done"}', []),
+            (b'{"payload":{"kind":"prompt.suggest_done"},"kind":"reply.added"}',
+             [b'{"payload":{"kind":"prompt.suggest_done"},"kind":"reply.added"}']),
+            (b'{"kind":"prompt.suggest_done",!', [b'{"kind":"prompt.suggest_done",!']),
+            (b'{"kind":"prompt.suggest_done","n":NaN}',
+             [b'{"kind":"prompt.suggest_done","n":NaN}']),
+            (b'bad\x00record', [b'bad\x00record']),
+        ]
+        for record, expected in cases:
+            with self.subTest(record=record):
+                self.events.write_bytes(record + b'\n' + real + b'\n')
+                self.assertEqual(self.result(self.waiter()),
+                                 ["LINES=2"] + [row.decode() for row in expected + [real]])
+
     def test_only_prompt_and_partial_line_remain_pending(self):
         self.events.write_bytes(b'{"kind":"prompt.suggest_done"}\n{"kind":"reply.added"')
         proc = self.waiter()

@@ -1,0 +1,115 @@
+path	lines	claim	class	evidence
+AGENTS.md	1-3	Apply these guidelines with judgment alongside project rules	J	Context-sensitive priority and judgment cannot be decided by a source check.
+AGENTS.md	7-12	Disclose assumptions and ambiguities; ask rather than silently choose	J	Requires interpreting the request and deciding material ambiguity.
+AGENTS.md	13	Offer simpler approaches and push back when appropriate	J	Appropriateness is contextual.
+AGENTS.md	14	Stop and ask when unclear	J	Whether uncertainty blocks work is contextual.
+AGENTS.md	18-26	Implement only requested scope with minimum necessary code; avoid speculative abstractions and impossible-case handling	J	Scope and necessary complexity require judgment.
+AGENTS.md	28	Simplify code that is needlessly complex	J	Complexity comparison is qualitative.
+AGENTS.md	32-39	Make surgical edits without unrelated cleanup and match local style	J	Relevance and style are contextual.
+AGENTS.md	41-43	Remove only imports or definitions orphaned by this change	E	Missing probe: compare base and changed symbols and run unused-import/dead-code checks on changed files.
+AGENTS.md	45	Every changed line should trace to the request	J	Traceability to intent is a review decision.
+AGENTS.md	49-55	Set verifiable success criteria and use reproducing or before/after tests	J	Test sufficiency and task framing need judgment.
+AGENTS.md	56-64	Give a short plan with checks for multi-step tasks and iterate on evidence	J	Whether planning and verification are adequate depends on task.
+AGENTS.md	68	Use shared DiscussError and Result for fallible shared APIs	E	Missing probe: AST/lint check public fallible signatures outside CLI for crate Result/DiscussError; src/lib.rs re-exports both.
+AGENTS.md	69	Keep clap arguments in cli.rs and main.rs thin with exit-code mapping	R	src/cli.rs; src/main.rs calls discuss::exit_code_for_error.
+AGENTS.md	70	Keep defaults/TOML parsing in config.rs and parse content via from_toml_str for diagnostics	R	src/config.rs defines Config::from_toml_str and resolution.
+AGENTS.md	71	Resolve layered settings with Config::resolve and preserve omitted lower-layer fields	R	src/config.rs Config::resolve and partial layer representations.
+AGENTS.md	72	Resolve launch flags via ConfigOverrides; bind explicit ports or OS-assigned zero without scan; acquire all listeners before readiness	R	src/lib.rs and src/launch.rs bind_loopback_listeners; tests/cli.rs occupied-port cases.
+AGENTS.md	72	Serve the already-acquired API listener and drop partial binds on failure	R	src/server.rs serve_listener; src/launch.rs listener acquisition.
+AGENTS.md	73	Announce one actual review URL on stderr after binding; auto-open only when enabled and warn rather than fail on open errors	R	src/launch.rs browser announcement/open helpers; tests/cli.rs startup checks.
+AGENTS.md	74	Emit session.started after all binds and before announcement/open with existing fields plus API endpoint map and instructions	R	src/lib.rs readiness callback; src/launch.rs session_endpoints; tests/cli.rs payload assertions.
+AGENTS.md	74	Omit proxyUrl without secondary proxy listener	R	src/lib.rs readiness payload construction; tests/cli.rs session.started assertions.
+AGENTS.md	75	Initialize tracing after resolving config and keep logs off stdout	E	src/logging.rs and src/events.rs::stdout_writes_are_isolated_to_events_module test; missing probe for startup logging order.
+AGENTS.md	76	Keep Comrak rendering pure in render.rs with default features disabled	E	src/render.rs render and Cargo.toml comrak feature setting; missing probe for purity/default-features contract.
+AGENTS.md	77-78	Render page after markdown and target body doc-content rather than comment text	E	src/template.rs render_page; missing probe specifically verifying body-section selection against instructional comment.
+AGENTS.md	79	Keep browser assets in assets/ exposed by assets.rs and inline Mermaid shim	R	src/assets.rs and src/template.rs.
+AGENTS.md	79	Keep demo fixtures as inputs embedded by server/demo.rs rather than assets.rs; embed docs/demo.gif directly	E	Missing probe: assert demo assets absent from src/assets.rs and demo module embeds expected files.
+AGENTS.md	80	Static asset routes must be exact paths with a one-day public cache header	E	src/server.rs static routes; missing probe inspecting exact-path routing and Cache-Control for every asset.
+AGENTS.md	81	Read image bytes once; leave File.content empty and expose only raw image route with derived MIME/CSP/cache	R	src/lib.rs image load; src/server/pages.rs raw handler; tests/cli.rs and tests/server.rs image cases.
+AGENTS.md	81	Add content hash to rendered image URL; return structured 404 on unknown or non-image raw ids	E	Missing probe: cross-session reused-port cache-key test and both raw 404 classes.
+AGENTS.md	82	Keep protocol types in state/types.rs with camelCase fields/string ThreadId/range draft keys	R	src/state/types.rs serde declarations and src/state/store.rs draft snapshot.
+AGENTS.md	83	Image anchors use basis points; rectangle needs paired end fields, ordered positive dimensions and bounded coordinates	E	src/state/types.rs image anchor and src/server.rs validation; missing probe for every rectangle boundary/pair combination.
+AGENTS.md	83	Require image-only anchors and assign per-file monotonically increasing pin including deleted history under write lock	E	Missing probe: mixed-file and deleted-pin/concurrent-creation regression; src/server.rs create-thread handler.
+AGENTS.md	84	Use shared process State and typed accessors; snapshot excludes soft-deleted records without destroying them	R	src/state/store.rs State::new_shared and snapshot; src/transcript.rs deleted-thread test.
+AGENTS.md	85	Build Done/history transcripts in document order including deleted threads	R	src/transcript.rs build_transcript; tests threads_are_sorted_by_document_order and includes_soft_deleted_threads_with_deleted_timestamp.
+AGENTS.md	86	Send JSON stdout only through EventEmitter and human text to stderr/logs	E	src/events.rs::stdout_writes_are_isolated_to_events_module checks Rust source; missing probe for scripts/indirect stdout paths.
+AGENTS.md	87	Separate Arc-friendly SSE EventBus/BroadcastEvent from stdout Event	R	src/sse.rs and src/events.rs.
+AGENTS.md	88	Use AppState::for_process and loopback-only graceful serve wrapper	R	src/server.rs AppState::for_process and serve.
+AGENTS.md	89	GET / renders stored markdown with current snapshot; POST /api/source rejects images and live targets but accepts in-memory static HTML	R	src/server/pages.rs and src/server.rs source handler; tests/html_live_update.rs.
+AGENTS.md	90	GET /api/state and initial page seed use the same snapshot JSON	E	src/server/pages.rs; missing probe comparing both serialized payloads for identical state.
+AGENTS.md	91	Hydrate from seed before API fallback and adapt snapshot to legacy renderer fields	R	assets/discuss.html normalizeState and seed boot path.
+AGENTS.md	92	Never use localStorage for session review state	E	src/template.rs::bundled_template_hydrates_state_from_seed_or_api asserts no localStorage.
+AGENTS.md	92	Keep review state in server seed/REST/SSE and in-memory currentState only	E	Missing probe: browser reload/cross-tab state persistence without localStorage; assets/discuss.html.
+AGENTS.md	93	Persist typed preferences under ~/.discuss/prefs.json; inject non-demo preferences and omit demo injection	R	src/prefs.rs; src/template.rs render_page; src/server/prefs.rs.
+AGENTS.md	93	Read and write preferences through discussReadPref/discussWritePref and add each preference as UiPrefs field	E	Missing probe: cross-check browser helper keys against UiPrefs fields; assets/discuss.html and src/prefs.rs.
+AGENTS.md	94	Start EventSource after hydration/render; make event handlers idempotent under own SSE echoes	E	Missing probe: browser test replaying own SSE after optimistic mutation; assets/discuss.html.
+AGENTS.md	95	Use apiJson/threadApiPath with optimistic rollback; never restore saveState-based thread writes	E	Missing probe: source assertion and HTTP-failure browser test for each thread/reply/resolution/delete path.
+AGENTS.md	96	On REST failure restore input and optimistic state and provide Retry via showMutationError instead of alert/drop	E	Missing probe: injected HTTP failures for all browser mutation controls; assets/discuss.html.
+AGENTS.md	97	Do not offer local-only follow-up deletion without a REST endpoint	E	Missing probe: route/UI parity test; src/server.rs route tree and assets/discuss.html.
+AGENTS.md	98	Stream bus events as named SSE with JSON data and stop on shutdown	R	src/server.rs /api/events handler; src/sse.rs.
+AGENTS.md	99	Every review mutation increments reviewRevision and publishes in write-lock commit order	E	Missing probe: concurrent mutations test checking strict SSE revision ordering across all mutation types; src/server.rs and src/sse.rs.
+AGENTS.md	99	Only page client gets revision-bearing review events; agent stream keeps its payload format	E	Missing probe: paired page/agent SSE contract test; src/server.rs.
+AGENTS.md	99	Page stream syncs on subscribe/lag and browser re-reads state, buffers events and ignores already-applied revisions	E	Missing probe: force broadcast lag and overlapping rehydrate/event arrival in browser; src/server.rs and assets/discuss.html.
+AGENTS.md	99	Defer rehydrate during optimistic mutations and preserve dirty drafts/unsent editor text	E	Missing probe: browser race test with edited unsent input and concurrent stream.sync; assets/discuss.html.
+AGENTS.md	100	Heartbeat only updates activity clock and emits neither SSE nor stdout	E	Missing probe: assert absence of heartbeat events on both channels; src/server.rs.
+AGENTS.md	101	Prefs patch validates keys, merges under lock with atomic rename and returns merged set	R	src/server/prefs.rs and src/prefs.rs; src/prefs.rs saved_prefs_round_trip_through_the_file.
+AGENTS.md	101	Prefs writes emit no review events, work after Done, and remain memory-only with default demo prefs	E	Missing probe: after-Done and demo-no-disk end-to-end checks; src/server/prefs.rs.
+AGENTS.md	102	Idle zero disables task; suggest_done is stdout-only, withheld while page streams open but not agent streams	E	Missing probe: zero timeout and simultaneous page/agent streams plus stdout/SSE assertion; src/server.rs.
+AGENTS.md	102	Prompt once per quiet stretch and reset on heartbeat/mutation/page open-close	E	Missing probe: controlled-time idle tests for each reset trigger; src/server.rs.
+AGENTS.md	103	Shutdown responds to either external or internal signal and returns structured 503 on post-shutdown routes	E	Missing probe: both shutdown sources and request-before-listener-close window; src/server.rs.
+AGENTS.md	104	Successful state mutations update activity timestamp after write	E	Missing probe: inventory mutation handlers and assert activity clock change; src/server.rs.
+AGENTS.md	105	Publish matching SSE for every successful state write; reserve stdout for agent-relevant events	E	Missing probe: table-driven handler/event parity and negative stdout cases; src/server.rs.
+AGENTS.md	106	Done builds transcript, emits session.done before signaling shutdown	R	src/server.rs done handler; src/transcript.rs.
+AGENTS.md	107	Invalid verdict is no-op before transcript/event/archive/shutdown; validate server-side	E	Missing probe: invalid verdict with archive/event/shutdown state asserted unchanged; src/server.rs validate_done_verdict.
+AGENTS.md	108	Archive Done payload after event in sanitized path unless no_save; warn on failure without changing response/shutdown	R	src/history.rs archive path/write; src/server.rs done handler; tests/cli.rs no-save/history cases.
+AGENTS.md	109	Finish button sends bodyless Done without verdict, modal choice otherwise; completion stops streams/controls and shows banner	E	Missing probe: browser interactions both verdict modes and post-completion mutation suppression; assets/discuss.html.
+AGENTS.md	110	New-thread drafts use specified route/scope/range, whitespace clears, and clear emits SSE even if idempotent but no stdout	E	Missing probe: empty/whitespace/idempotent-clear SSE and stdout parity; src/server.rs draft handlers.
+AGENTS.md	111	Follow-up drafts require active thread, specified scope/id, and idempotent SSE-only clear	E	Missing probe: deleted/unknown thread and repeated clear on both event channels; src/server.rs.
+AGENTS.md	112	Draft helpers optimistically queue per key to prevent stale saves overwriting clears	E	Missing probe: reordered delayed draft requests for both draft types; assets/discuss.html.
+AGENTS.md	113	Use Axum 0.8 brace syntax, not colon syntax, for dynamic routes	E	Missing probe: source route-string lint against colon parameters; src/server.rs.
+AGENTS.md	114	Child mutations reject unknown and soft-deleted thread ids with structured 404	E	Missing probe: table test across replies/takes/resolve/unresolve/delete; src/server.rs.
+AGENTS.md	115	Resolution SSE carries threadId and stored resolution for resolved events	E	Missing probe: SSE payload schema for resolve/unresolve; src/server.rs.
+AGENTS.md	116	Soft-delete user/agent threads; reject prepopulated with structured 403; delete event uses threadId	E	Missing probe: all kinds plus deletion event payload; src/server.rs.
+AGENTS.md	117	Installer supports POSIX sh source and release modes; source mode requires checkout files and denies warnings	E	Missing probe: sh -n and temporary checkout/install mode smoke tests; install.sh.
+AGENTS.md	117	Release mode chooses latest asset for target then installs binary and symlink at stated paths	E	Missing probe: mocked release download for supported target triples; install.sh.
+AGENTS.md	118	Updates are explicit, require TTY or --yes, use latest redirect and checksum before replacement	E	src/update.rs tests for redirect/checksum parsing; missing probe: non-TTY refusal and replacement-order integration.
+AGENTS.md	119	CI keeps warnings-denied/no-incremental env and fmt/clippy/build/test order	E	Missing probe: workflow YAML assertion for exact env and step ordering; .github/workflows/ci.yml.
+AGENTS.md	120	Release publishes tagged archives/checksums and accepts both version heading styles for notes	E	Missing probe: workflow fixture testing v-prefixed and plain headings; .github/workflows/release.yml.
+AGENTS.md	121	Changelog uses Keep a Changelog; existing awk smoke only checks Unreleased presence	E	Missing probe: actual heading/section parser; CHANGELOG.md and workflow smoke check.
+AGENTS.md	122	Prism version in template is single bump point and autoloads languages	R	src/template.rs PRISM_VERSION and browser Prism wiring.
+AGENTS.md	122	Tag generated Markdown fences with a language	J	Depends on generated content and intended grammar; skills/discuss/SKILL.md gives guidance.
+AGENTS.md	122	Keep local diff colors in both themes including prefix fallback	E	Missing probe: CSS assertions and browser rendering without Prism diff grammar; assets/discuss.html.
+AGENTS.md	123	Sidebar tree has collapsible folders with full accessible paths, active ancestors and aggregate badges; collapsed rail stays flat	E	Missing probe: browser UI tests for nested paths, badges, collapse and accessibility; assets/discuss.html.
+AGENTS.md	123	PR viewed state is server-backed with fileId/viewedAt/headSha, eye indicator and next unviewed in tree order	E	Missing probe: viewed-state roundtrip and next-file browser ordering; src/server/pr.rs and assets/discuss.html.
+AGENTS.md	123	Diff heading anchor allows explicit whole-file threads, but only bubble opens editor	E	Missing probe: heading click versus bubble click browser test; assets/discuss.html.
+AGENTS.md	124	PR accepts strict public GitHub URL, fails early with gh guidance, and loads via authenticated gh/read-only git without token handling	E	Missing probe: reject nonpublic/malformed URLs and inspect spawned commands/secrets; src/pr/loader.rs and tests/cli.rs.
+AGENTS.md	124	Verify immutable SHAs and produce one aggregate diff with requested unified context before import	E	Missing probe: mocked gh/git invocation count and SHA-change rejection; src/pr/loader.rs.
+AGENTS.md	124	Agent handles only local takes and requested summaries; explicit OK publishes exactly confirmed grouped review/replies, not ambiguous targets	E	Missing probe: callback authorization and ambiguous-target publisher tests; src/server/pr.rs and src/pr/publisher.rs.
+AGENTS.md	124	Include defaults false, destinations immutable/server-derived, successful publication emits Done before archive/shutdown	E	Missing probe: PR confirmation tamper/ordering integration; src/server/pr.rs.
+AGENTS.md	125	Serve static HTML with CSP meta removed, base/inspector inserted and canonical-contained relative assets	E	Missing probe: traversal/symlink and CSP/injection test matrix; src/server/pages.rs.
+AGENTS.md	125	Static iframe sandbox is exactly allow-scripts allow-same-origin	E	Missing probe: rendered iframe exact sandbox attribute assertion; assets/discuss.html.
+AGENTS.md	126	HTML-only element anchors use zero numeric anchors, cap outerHtml, retain in stdout/transcripts	E	src/transcript.rs::transcript_preserves_element_anchor; missing probe: wrong-kind/oversized HTML anchor and stdout roundtrip.
+AGENTS.md	126	Resolve anchor detachment and re-attachment SSE-only with optional per-file sourceVersion; stale returns 409 unchanged	E	Missing probe: stale-version 409 no-change and stdout absence; src/server.rs.
+AGENTS.md	127	Static HTML source replacement is memory-only, reloads iframe and re-resolves anchors; rejects nonempty threadAnchors/Hold	E	tests/html_live_update.rs source-version cases; missing probe: disk unchanged and forbidden edit fields/UI behavior.
+AGENTS.md	127	Track each HTML file version separately in state and thread creation	E	tests/html_live_update.rs fileSourceVersions assertions; missing probe: create-thread guard across two files.
+AGENTS.md	127	Add only UTF-8 HTML under canonical startup roots; reject symlink escape, new-root extension, and sessions without startup HTML	E	Missing probe: symlink escape/new-root/no-HTML add-file tests; src/server.rs.
+AGENTS.md	127	Done/add must be atomic and file.added emitted on both SSE and stdout	E	Missing probe: concurrent add/Done race and both event channels; src/server.rs.
+AGENTS.md	128	Live URL binds fixed upstream dual loopback listeners before readiness, OS ports or explicit N/N+1 with collision failure	R	src/launch.rs bind_loopback_listeners; tests/cli.rs::cli_live_url_fails_before_readiness_when_adjacent_proxy_port_is_occupied.
+AGENTS.md	128	Live started payload identifies mode/upstream/proxy and keeps mutations on API endpoints	E	Missing probe: startup payload/proxy mutation denial contract; src/lib.rs and src/proxy.rs.
+AGENTS.md	128	Proxy only rewrites HTML, strips blockers, injects guard/inspector, caps buffers and streams other bytes unchanged	E	Missing probe: oversized HTML and binary byte-for-byte streaming test; src/proxy.rs.
+AGENTS.md	128	Live anchors and detachment are route-scoped; sandbox disallows top navigation separate from static sandbox	E	Missing probe: route-switch detachment and exact live iframe sandbox test; src/proxy.rs and assets/discuss.html.
+AGENTS.md	129	Version badge uses browser-only GET /api/version, blocking lookup and success-only cache; never initiates install	E	Missing probe: cache retry after failure, endpoint omission from session_endpoints and no update command in frontend; src/server/pages.rs.
+llms.txt	1-96	Installed product overview, install examples, CLI/config/runtime description; not maintainer instructions	OUT	llms.txt is linked from README.md as an LLM-oriented reference; product behavior is implemented in src/cli.rs src/config.rs src/lib.rs and src/server.rs.
+llms.txt	97	Agents must retain and use exact session.started endpoint URLs rather than reconstructing them	E	Missing probe: agent consumer or skills/discuss/SKILL.md contract test requiring endpoint-map use; tests/skill_endpoints.rs checks documentation text, not agent behavior.
+llms.txt	97	Payload includes invitation to pre-annotate edited documents with kind agent	OUT	Describes installed session.started agentInstructions; src/launch.rs session_endpoints and src/lib.rs payload construction.
+llms.txt	98	Agents must not send Discuss REST mutations to the live proxy URL	E	Missing probe: agent instructions/skill consistency and proxy mutation rejection; src/proxy.rs.
+llms.txt	98	Live ports and payload describe product contract	OUT	Product/runtime description; src/launch.rs and src/lib.rs.
+llms.txt	99	Live anchor schema and authentication limitations	OUT	Product contract/limitations, not maintainer instructions; src/proxy.rs and src/state/types.rs.
+llms.txt	100	Agent waits for pr.imported and performs only local takes/requested AI summaries	E	Missing probe: skills/discuss/SKILL.md versus runtime instructions consistency and agent interaction trace; src/lib.rs PR startup.
+llms.txt	100	PR URL, loader commands and imported files describe installed product	OUT	Runtime documentation; src/pr/loader.rs and src/server/pr.rs.
+llms.txt	101	Only human OK authorizes publication; include controls default off	OUT	Describes product UI security boundary; src/server/pr.rs.
+llms.txt	102-105	Done, idle prompt and logs describe installed runtime behavior	OUT	Product documentation; src/server.rs src/history.rs src/logging.rs.
+llms.txt	106-119	Event kind reference list	OUT	Reference data rather than agent workflow instructions; src/events.rs and src/sse.rs.
+llms.txt	121-154	History location and JSON payload example	OUT	Product reference and fixture/example, not an instruction; src/history.rs src/transcript.rs.
+llms.txt	155	Agent thread kind and opening take representation	OUT	Product data model description; src/state/types.rs and src/transcript.rs.
+llms.txt	157-163	Exit-code reference	OUT	Product reference; src/lib.rs exit_code_for_error and src/main.rs.

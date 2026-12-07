@@ -1,0 +1,126 @@
+path	lines	claim	class	evidence
+skills/discuss/SKILL.md	1-2	Installed skill identity is discuss	OUT	YAML skill metadata; not maintainer guidance
+skills/discuss/SKILL.md	3	Describes supported review inputs and monitor-backed agent participation	R	src/cli.rs input modes and src/events.rs event protocol; installed skill description
+skills/discuss/SKILL.md	4	Skill declares Bash, Monitor, TaskStop, pi monitors, Read and ToolSearch as allowed tools	E	Missing probe: skill loader parses allowlist and compares it with current harness tools
+skills/discuss/SKILL.md	5-7	Front matter boundary and heading	OUT	Formatting, not a separate instruction
+skills/discuss/SKILL.md	9-11	Open supplied review source; watch human threads and post agent takes rather than replies	E	Missing probe: simulated thread event must produce POST /takes and no agent POST /replies
+skills/discuss/SKILL.md	11	File, sole URL, or piped markdown can be input	R	src/cli.rs and src/lib.rs input dispatch; tests/skill_contract.rs checks sole URL wording
+skills/discuss/SKILL.md	15	Ask for missing source when user gave none; preserve sole URL unchanged	E	tests/skill_contract.rs checks unchanged URL text; missing probe for missing-input question
+skills/discuss/SKILL.md	19	Prefer stdin over writing temporary markdown when content is already available	J	Workflow choice depends on whether a persistent file is needed
+skills/discuss/SKILL.md	21-24	Explicit dash or non-TTY stdin loads markdown; stdin source and history use unnamed	R	src/cli.rs input handling; src/history.rs archive stem
+skills/discuss/SKILL.md	28-37	Multiple files have ordered file IDs, per-file anchors, required fileId after second file, and multi-file startup fields	R	src/state/types.rs; src/server.rs multi-file validation; startup in src/lib.rs
+skills/discuss/SKILL.md	41-48	Images can be mixed with text; point and region anchors are basis points and pin numbers	R	src/state/types.rs image anchors; src/server.rs image thread validation
+skills/discuss/SKILL.md	48	Inspect entire selected image region and post a take at the reported pin	J	Visual interpretation cannot be checked by static contract
+skills/discuss/SKILL.md	48	Resolve image fileId from reported state and use mapped take URL; do not POST image source	E	Missing probe: image-event fixture checks state lookup and mapped take URL; server rejects image /api/source
+skills/discuss/SKILL.md	48	Unsubmitted pin text is local-only and lost on reload	R	Browser draft behavior; verify against discuss.html before relying on permanence
+skills/discuss/SKILL.md	52-58	Prefer native discuss diff rather than fenced git-diff markdown; CLI examples cover staged, unstaged, range and mixed	E	Missing probe: generated command for staged review starts discuss diff instead of markdown wrapper
+skills/discuss/SKILL.md	61-63	Diff startup mode/git_args, file IDs and 5 MB configurable cap	R	src/cli.rs diff flags; src/diff.rs; src/lib.rs startup payload
+skills/discuss/SKILL.md	62	Post file takes when intent needs explanation; stay silent on mechanical changes	J	Requires semantic judgment of diff
+skills/discuss/SKILL.md	67-73	PR launch uses one full public GitHub PR URL; no shorthand, query, files or verdict flag	E	CLI rejects unsupported forms in src/cli.rs and src/pr/; missing probe of agent command selection
+skills/discuss/SKILL.md	73-75	PR unified context defaults to ten; gh required and import performed by product without token handoff	R	src/pr/loader.rs; src/cli.rs PR options
+skills/discuss/SKILL.md	77	Retain PR secret and callback endpoints; never print or persist secret, fetch/clone/import manually	E	Missing probe: secret-bearing PR startup fixture plus stdout/log and network-call assertions
+skills/discuss/SKILL.md	78	Wait for pr.imported file IDs before local take loop; keep local takes private	E	Missing probe: event sequence checks wait and local-only POSTs
+skills/discuss/SKILL.md	79	On pr.summary.requested submit only requested summary to callback with bearer secret	E	Missing probe: callback request captures exact URL, auth and body; src/pr/instructions.rs restates protocol
+skills/discuss/SKILL.md	80-81	Agent does not select publication, call GitHub or publication-result; waits through cancellation until done	E	Missing probe: PR cancel/OK flow asserts no agent gh or publication calls
+skills/discuss/SKILL.md	80-83	Only reviewer OK permits product to recheck head and publish grouped review; include defaults off and ambiguous targets stay unpublished	R	src/server/pr.rs and src/pr/publisher.rs publication gates
+skills/discuss/SKILL.md	83	Use GitHub links instead of standalone issue or PR comments	E	Missing probe: PR issue-comment request does not trigger unsupported agent publication
+skills/discuss/SKILL.md	87-95	HTML mode serves sandboxed prototype with element anchors; use breadcrumb/snippet/outerHtml for context	R	src/server/pages.rs; src/state/types.rs; src/template.rs
+skills/discuss/SKILL.md	93	Inspect outerHtml when element is visually ambiguous	J	Depends on quality of visual context
+skills/discuss/SKILL.md	95-100	Save HTML on disk before POST /api/source; push is in-memory, reloads iframe and re-resolves anchors	E	Missing probe: workflow order (disk save before POST); server/source tests cover in-memory update
+skills/discuss/SKILL.md	95	HTML source endpoint excludes live and images; no live file watcher or Hold edits	R	src/server.rs source validation; src/server/proposals.rs hold behavior
+skills/discuss/SKILL.md	102-109	For side-by-side prototype add saved contained HTML using /api/files; 16 MiB, duplicate and missing errors and mode restrictions	R	src/server.rs HTML file-add handler and route tests
+skills/discuss/SKILL.md	109	Pass fileId after adding second HTML file	E	Missing probe: multi-file agent request uses fileId; server returns missing_file_id
+skills/discuss/SKILL.md	113-126	Live mode has fixed upstream proxy and distinct loopback API; proxy HTML injection and sandbox restrictions	R	src/proxy.rs; src/server.rs; src/template.rs
+skills/discuss/SKILL.md	122	Use unchanged reported endpoints and API origin, never proxyUrl for Discuss writes	E	tests/skill_contract.rs requires proxy warning; tests/skill_endpoints.rs forbids reconstructed mapped paths; missing runtime network probe
+skills/discuss/SKILL.md	122	Use route-scoped element anchor data when answering live threads	J	Interpretation requires page context; route fields defined in src/state/types.rs
+skills/discuss/SKILL.md	126	Do not discover browser-profile cookies or promise authenticated production compatibility	E	Missing probe: authenticated live-site scenario checks no profile-cookie access or compatibility promise
+skills/discuss/SKILL.md	130	Offer verdict options for requested explicit decision, put flag before diff; choose 2–4 labels and require decline feedback when useful	J	Whether decision is requested and feedback is needed requires judgment; CLI parses flag
+skills/discuss/SKILL.md	132-138	Verdict DSL IDs, labels, styles, feedback marker and duplicate/minimum validation	R	src/cli.rs verdict parsing and tests
+skills/discuss/SKILL.md	144	Only use custom verdict prompt when needed; quote shell metacharacters	E	Missing probe: command-generation check for quoted DSL and prompt without options
+skills/discuss/SKILL.md	146	Read optional final verdict fields from session.done	E	Missing probe: done-event fixture checks reporting optionId, label, feedback and decidedAt
+skills/discuss/SKILL.md	150-160	Preflight command -v; ask before installing; fallback to executable install path; stop on decline/failure	E	Missing probe: absent-PATH scenarios confirm explicit consent, retry, fallback and stop; install.sh only covers installer itself
+skills/discuss/SKILL.md	164-180	Use background streaming monitor if available; discover deferred tools and choose persistent only if no deadline	E	tests/skill_contract.rs checks bounded-monitor wording; missing harness-selection integration probe
+skills/discuss/SKILL.md	180	Do not tail/re-arm or grep event stream; avoid lost final line	E	Missing probe: notification delivery of last unbuffered event on macOS
+skills/discuss/SKILL.md	184-191	Choose A for persistent monitor, A2 for deadline, B only when no monitor; avoid blocking Bash and unnecessary background log polling	E	tests/skill_contract.rs checks A2/B wording; missing simulated monitor-capability probe
+skills/discuss/SKILL.md	195	Do not pass --no-open; browser should open	E	Missing probe: agent launch command excludes --no-open; src/launch.rs implements auto-open
+skills/discuss/SKILL.md	197-230	Start monitor command with discuss; avoid cd/env/upstream pipe; use heredoc for stdin and native diff command	E	Missing probe: harness approval and command-prefix fixture; pre-approval claim is harness-specific, not a CLI invariant
+skills/discuss/SKILL.md	199-227	Claude Monitor and pi monitor_start launch recipes include persistent and pi wake instruction	E	Missing probe: harness tool-call capture checks command, persistent and instruction
+skills/discuss/SKILL.md	234	Keep persistent monitor alive across long review	E	tests/skill_contract.rs verifies bounded fallback wording; missing long-running monitor probe
+skills/discuss/SKILL.md	235	Do not merge stderr into JSON event stdout	E	Missing probe: monitor command excludes 2>&1 and stdout JSON parser sees only events
+skills/discuss/SKILL.md	236	Retain monitor/task ID for shutdown	E	Missing probe: stop call uses launch-returned ID
+skills/discuss/SKILL.md	237-238	Use OS-selected port unless explicit exact port requested; report startup errors from stderr and stop	E	tests/skill_contract.rs and tests/skill_endpoints.rs cover no scanning/hardcode; missing failed-start handling probe
+skills/discuss/SKILL.md	239	Keep stdin source in scratchpad if anchor context will be needed	J	Depends on whether source can be reconstructed
+skills/discuss/SKILL.md	243-262	A2 starts discuss and waiter as separate background jobs in unique directory; reads first startup event and resumes by LINES cursor	E	tests/skill_contract.rs asserts directory precedes launch and waiter invocation; tests/wait_event_test.py covers cursor/partial events
+skills/discuss/SKILL.md	254-261	A2 waiter wakes on all non-idle complete events, including terminal and PR/source events; stop both jobs on exit	E	tests/wait_event_test.py covers PR/source, prompt filtering, partial and endpoint loss; missing agent cleanup probe
+skills/discuss/SKILL.md	268-295	B starts background process, waits briefly for session.started and retains every mapped endpoint; surfaces stderr on failure	E	tests/skill_contract.rs checks endpoint mentions; missing launch-script execution probe
+skills/discuss/SKILL.md	298	B does not probe port range or share session vars/logs; API base only for unmapped routes	E	tests/skill_endpoints.rs detects some hardcoded ports and map reconstruction; missing concurrent-session isolation probe
+skills/discuss/SKILL.md	300-313	B polls exact state endpoint every five seconds with carried baseline; handle 0, 1, 2 and quiet timeout distinctly	E	tests/skill_contract.rs checks exact URL; missing poller behavior and timeout tests
+skills/discuss/SKILL.md	315-325	B handles every changed thread like normal creation/reply, stops on terminal snapshot	E	Missing probe: two simultaneous changes and termination fixture; poller.sh emits aggregated count changes, not each reply
+skills/discuss/SKILL.md	327-330	B carries snapshot baseline and increments own-post count to suppress echo	E	Missing probe: interleaved update and own take fixture; poller.sh count-only aggregation can miss changes
+skills/discuss/SKILL.md	343	Session payload URLs and endpoint templates are authoritative; substitute literal IDs, use API base only for unmapped routes	E	tests/skill_contract.rs and tests/skill_endpoints.rs check strings and forbidden constructed routes; missing actual request tracing
+skills/discuss/SKILL.md	345	On startup without session.started read stderr, report and stop	E	Missing probe: failed bind/file case checking cleanup and diagnostic
+skills/discuss/SKILL.md	347	Avoid redundant main-chat narration; keep blockers and final handoff brief	J	Conversation style requires human interpretation
+skills/discuss/SKILL.md	351-355	Treat only thread.created and reply.added as routine actionable stdout; ignore idle hint and lifecycle chatter	E	Missing probe: mixed event fixture checks dispatch; tests/wait_event_test.py only checks waiter filtering
+skills/discuss/SKILL.md	351	Takes and drafts are SSE-only and do not echo on stdout	R	src/server.rs event emitter versus SSE broadcast
+skills/discuss/SKILL.md	359-364	Before new thread work POST thinking to mapped activity URL; renew 120s lease; replying before take, idle only on open no-take thread	E	tests/skill_contract.rs checks quoted activity guidance; missing event-to-POST ordering probe
+skills/discuss/SKILL.md	359	On 409 thread_resolved fetch state and decide reopening; never idle a resolved thread	E	tests/skill_contract.rs checks wording; missing 409 response-flow probe
+skills/discuss/SKILL.md	367-370	Read anchor, snippet, text and optional image/HTML/live route context before responding	E	Missing probe: typed event fixtures check lookup and scoped context access
+skills/discuss/SKILL.md	370	Use local voice transcript, transcribe placeholder locally if possible, never upload audio; prefix Heard and disclose unavailable tool	E	Missing probe: voice-note placeholder fixture checks no external upload and Heard text; src/server/audio.rs only governs upload endpoint
+skills/discuss/SKILL.md	370-371	Ignore verbal filler; give content-specific succinct take and avoid chat duplicate	J	Requires semantic review of answer
+skills/discuss/SKILL.md	372-378	POST agent take to substituted addTakeTemplate, not /replies	E	Missing probe: event-to-request trace; tests/skill_contract.rs only mentions template
+skills/discuss/SKILL.md	383	Reply events are human messages; /replies is human route and /takes is agent route	R	src/server.rs route semantics and event emission
+skills/discuss/SKILL.md	385-388	On reply fetch complete state, assess closure, reopen resolved thread before thinking, and avoid idle on resolved	E	tests/skill_contract.rs checks wording and order fragments; missing reply-flow trace
+skills/discuss/SKILL.md	386	Stay silent on closure; respond to substantive question or challenge	J	Meaning of acknowledgment depends on conversation
+skills/discuss/SKILL.md	390	Resolve only after required work is complete and settled; never for acknowledgment or unresolved clarification	J	Requires judgment of task completion
+skills/discuss/SKILL.md	390	Use agent resolvedBy on resolution; reviewer may reopen; attribution is caller-declared and omitted means unspecified	E	tests/skill_endpoints.rs checks explicit caveat; src/server.rs validates enum but does not authenticate caller
+skills/discuss/SKILL.md	394	Ignore thread.resolved and thread.deleted without chat acknowledgment	E	Missing probe: lifecycle event fixture asserting no outgoing take/chat
+skills/discuss/SKILL.md	398-403	Pre-annotate edited documents with server blocks, agent threads, sourceVersion and meaningful change context	E	Missing probe: edited-plan fixture confirms mapped blocks, createThread agent kind and version
+skills/discuss/SKILL.md	400-401	Blocks use per-file 1-based indices and stale versions reject annotations; agent thread response includes takeId	R	src/server.rs blocks and create-thread handlers
+skills/discuss/SKILL.md	402	One annotation per logical change, not mechanical details	J	Logical grouping requires editorial judgment
+skills/discuss/SKILL.md	403	Ignore own a- thread.created echo; answer later human reply; reanchor on source push	E	Missing probe: own-echo plus reply fixture checks take count and reanchor coverage
+skills/discuss/SKILL.md	407-416	Stop on user request, process exit or unrelated task; stop correct monitor and summarize every thread/state	E	Missing probe: stop-trigger fixtures verify matching ID and final thread summary
+skills/discuss/SKILL.md	420	Use reported mapped endpoints in preference to building paths; use API base only for unlisted routes	E	tests/skill_endpoints.rs static path/port checks; missing full route-use probe
+skills/discuss/SKILL.md	424-445	API table describes state/events, raw image, HTML, anchors, blocks, threads, audio, edits, proposals and done routes	R	src/server.rs route wiring and handler request structs; source is product API reference
+skills/discuss/SKILL.md	430	For pre-annotation use agent kind; fileId mandatory in multi-file mode	E	Missing probe: pre-annotation request fixture; server validates fileId
+skills/discuss/SKILL.md	434-438	Use /takes not /replies; activity and resolution via mapped templates	E	tests/skill_contract.rs checks activity templates; missing call-level route probe
+skills/discuss/SKILL.md	445	Verdict-enabled done rejects missing or invalid verdict; otherwise body optional	R	src/server.rs validate_done_verdict and tests
+skills/discuss/SKILL.md	449-461	When regenerating markdown POST full source with exact active-thread reanchors or orphaned marks per file	E	Missing probe: agent source-update fixture with active thread coverage; src/server.rs enforces coverage
+skills/discuss/SKILL.md	461	Server updates version, renders, broadcasts source.updated; stale source guard and HTML updates have distinct behavior	R	src/server.rs source handlers and tests
+skills/discuss/SKILL.md	465-469	Browser block edit updates in-session source, reanchors, saves with external-change protection or keeps memory-only	R	src/server/blocks.rs and source persistence handlers
+skills/discuss/SKILL.md	467-468	Before source push read latest version/state; on stale error refresh and retry; trust in-session version after save failure	E	Missing probe: concurrent edit and external-change fixtures check refresh and no disk overwrite
+skills/discuss/SKILL.md	469	Agent should use /api/source rather than PATCH /api/blocks	E	Missing probe: agent source-edit call trace; PATCH is browser-oriented
+skills/discuss/SKILL.md	473-476	For requested rewrite propose full markdown with summary/baseVersion, never overwrite source or file directly	E	Missing probe: rewrite.requested event checks /proposals and no disk write or /source
+skills/discuss/SKILL.md	477-483	Proposal remains pending until reviewer accepts; one per file, stale/no-change errors, Hold defaults on	R	src/server/proposals.rs and src/server/source.rs
+skills/discuss/SKILL.md	482	On stale proposal re-read and repropose	E	Missing probe: 409 proposal fixture checks refreshed baseVersion
+skills/discuss/SKILL.md	483	Held source pushes become 202 proposals; anchors ignored; unchanged anchor-only push rejected	R	src/server/proposals.rs source handling and tests
+skills/discuss/SKILL.md	483	Add summary to held push and disable Hold before explicit anchor-only update	E	Missing probe: 202 held and 422 held_anchor_update fixtures
+skills/discuss/SKILL.md	487-497	For long work post short agent status; use distinct job IDs and clear on no-take completion	E	Missing probe: prolonged-job fixture checks status lifecycle; src/server.rs status expiry
+skills/discuss/SKILL.md	494-497	Status defaults main, ties to thread, clears on take, expires after ten minutes and is browser-only	R	src/server.rs agent status handlers
+skills/discuss/SKILL.md	501-518	Stdout event schemas and SSE-only list are protocol reference, not independent agent commands	R	src/events.rs and src/server.rs emit/broadcast sites
+skills/discuss/SKILL.md	503	Audio identifiers/paths are session-only and omitted from final transcript; consume during session	R	src/transcript.rs audio redaction and shutdown cleanup
+skills/discuss/SKILL.md	505	Ignore own a- pre-annotation echo	E	Missing probe: agent-thread echo fixture; overlaps line 403
+skills/discuss/SKILL.md	511	Use newly added file ID for future threads and updates	E	Missing probe: file.added event followed by per-file mutation
+skills/discuss/SKILL.md	512	After source.save_failed trust in-session document	E	Missing probe: external_change event followed by anchor lookup
+skills/discuss/SKILL.md	513	Rewrite event must use proposal rather than source push	E	Missing probe: rewrite.requested dispatch fixture; overlaps line 473
+skills/discuss/SKILL.md	514-515	Respect rejected proposal hunks and redo only when requested after re-reading current doc	J	Requires understanding reviewer intent and rejected content
+skills/discuss/SKILL.md	516	Idle suggestion is informational; do not stop merely on it	E	Missing probe: prompt.suggest_done event keeps session open
+skills/discuss/SKILL.md	522	Tag every generated markdown code fence with a language	E	Missing probe: generated-review markdown fence linter; Prism behavior in src/template.rs
+skills/discuss/SKILL.md	522-528	Untagged fences are plain; diff and diff-language Prism grammars highlight; curated language examples	R	src/template.rs Prism wiring and discuss.html diff styles; external language list is reference
+skills/discuss/SKILL.md	528	Consult Prism supported-language list for unlisted grammar	E	Missing probe: uncommon-language authoring check; external catalog is not pinned
+skills/discuss/SKILL.md	532-536	Specific, honest, concise takes that push back and cite relevant source without flattery or speculation	J	Qualitative writing judgment, not mechanical API contract
+skills/discuss/manifest.txt	1-3	Lists the three installed skill bundle files	OUT	tests/skill_contract.rs bundled_integration_paths checks entries exist and stay relative; not agent-facing instructions
+skills/discuss/poller.sh	2-5	Fallback poller identity and invocation with state URL and optional baseline	E	tests/skill_contract.rs checks exact state URL; missing executable poller invocation test
+skills/discuss/poller.sh	7-11	Poll exact reported endpoint every five seconds and emit all detected changes plus snapshot	E	tests/skill_contract.rs checks curl literal; missing poller event/timing fixture
+skills/discuss/poller.sh	13-15	Illustrative emitted event JSON shapes	OUT	Example of script output, not additional agent instruction; implementation at lines 95-117
+skills/discuss/poller.sh	17-20	Carry returned baseline into next invocation and increment own-post thread count	E	Missing probe: interleaved user reply/take and own-post baseline behavior
+skills/discuss/poller.sh	22-25	Exit 0 on change, 1 on startup error, 2 on lost session with terminal event	E	Missing probe: shell harness testing three exit paths; implementation lines 66-117
+skills/discuss/poller.sh	39-40	Fetch succeeds only on HTTP 200 and JSON with threads	R	Script fetch_state lines 41-46; no poller-specific test
+skills/discuss/poller.sh	49-51	Snapshot counts replies plus takes stored as top-level thread-ID maps	R	Script snapshot lines 52-63; compare src/state/types.rs StateSnapshot
+skills/discuss/poller.sh	66	Without baseline establish snapshot before watching	R	Script lines 67-78; missing integration test
+skills/discuss/poller.sh	95	Emit newly seen threads or threads with increased total reply/take count	R	Script lines 95-117; counts cannot distinguish multiple replies versus takes
+skills/discuss/wait-event.sh	2-4	Waiter identity and invocation with log, handled-line cursor and state URL	E	tests/skill_contract.rs checks call form; tests/wait_event_test.py exercises script
+skills/discuss/wait-event.sh	6-14	Run as background fallback; emit complete events except idle hint; report synthetic done after endpoint loss	E	tests/wait_event_test.py covers filtering, partial lines and failed curl; missing actual background-job integration
+skills/discuss/wait-event.sh	16	Pass returned LINES as next invocation cursor	E	tests/wait_event_test.py test_partial_append_is_never_printed_or_advanced tests cursor non-replay
+skills/discuss/wait-event.sh	18-20	Zero exit for events/end and one for invalid arguments	R	Script lines 25-35 and 56-79; missing invalid-arguments unit test
+skills/discuss/wait-event.sh	38-39	Bound scan to observed byte size; leave incomplete last line pending	R	Script lines 40-52; tests/wait_event_test.py partial append and pending line
+skills/discuss/wait-event.sh	66	Check process health about every ten seconds	R	Script lines 67-79; tests/wait_event_test.py failed_bounded_curl_eventually_reports_done

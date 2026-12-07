@@ -125,6 +125,17 @@ async fn get_root_seeds_current_state_for_reload() {
 
     assert!(initial_state.contains("\"u-one\""));
     assert!(initial_state.contains("\"u-two\""));
+    let seeded_json = initial_state
+        .trim()
+        .strip_prefix("window.__DISCUSS_INITIAL_STATE__ = ")
+        .and_then(|script| script.strip_suffix(';'))
+        .expect("initial state assignment");
+    let seeded_state: Value = serde_json::from_str(seeded_json).expect("seeded state JSON");
+    let api_state = response_json(&get_path(addr, "/api/state").await);
+    assert_eq!(
+        seeded_state, api_state,
+        "page seed and state API must agree"
+    );
     assert!(
         doc_content(response_body(&response)).contains("<h1 data-anchor-idx=\"1\">State Seed</h1>")
     );
@@ -2753,6 +2764,64 @@ async fn post_api_done_emits_transcript_and_triggers_shutdown() {
     )
     .expect("history archive JSON");
     assert_eq!(archived, emitted["payload"]);
+}
+
+#[tokio::test]
+async fn post_api_done_archives_soft_deleted_threads_hidden_from_state() {
+    let addr = free_loopback_addr();
+    let history_dir = tempfile::tempdir().expect("history tempdir");
+    let state = State::new_shared();
+    {
+        let mut guard = state.write().expect("state lock should not be poisoned");
+        guard.add_thread(thread("u-deleted", 2));
+        guard.add_thread(thread("u-active", 4));
+    }
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app_state = AppState::new(
+        state,
+        Arc::new(EventBus::new(16)),
+        Arc::new(EventEmitter::boxed(SharedWriter(stdout.clone()))),
+    )
+    .with_source_path("review.md")
+    .with_history_dir(history_dir.path())
+    .with_idle_timeout_secs(0);
+    let server = tokio::spawn(serve(addr, app_state, pending()));
+    wait_for_server(addr).await;
+
+    let response = delete_path(addr, "/api/threads/u-deleted").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let state = response_json(&get_path(addr, "/api/state").await);
+    assert_eq!(
+        state["threads"].as_array().expect("active threads").len(),
+        1
+    );
+    assert_eq!(state["threads"][0]["id"], "u-active");
+
+    let response = post_json_path(addr, "/api/done", "").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+
+    let events: Vec<Value> = stdout_string(&stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("stdout event JSON"))
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1]["kind"], EventKind::SessionDone.to_string());
+    let transcript = &events[1]["payload"]["threads"];
+    assert_eq!(transcript[0]["id"], "u-deleted");
+    assert!(transcript[0]["deletedAt"].is_string());
+    assert_eq!(transcript[1]["id"], "u-active");
+    assert!(transcript[1]["deletedAt"].is_null());
+    let archive_path = single_json_file(&history_dir.path().join("review"));
+    let archived: Value = serde_json::from_str(
+        &fs::read_to_string(archive_path).expect("history archive should be readable"),
+    )
+    .expect("history archive JSON");
+    assert_eq!(archived, events[1]["payload"]);
 }
 
 #[tokio::test]
@@ -6210,13 +6279,15 @@ fn test_verdict_config() -> VerdictConfig {
 
 async fn assert_verdict_rejection_is_noop_then_valid(invalid_body: &str, expected_code: &str) {
     let addr = free_loopback_addr();
+    let history_dir = tempfile::tempdir().expect("history tempdir");
     let stdout = Arc::new(Mutex::new(Vec::new()));
     let app_state = AppState::new(
         State::new_shared(),
         Arc::new(EventBus::new(16)),
         Arc::new(EventEmitter::boxed(SharedWriter(stdout.clone()))),
     )
-    .with_no_save(true)
+    .with_source_path("review.md")
+    .with_history_dir(history_dir.path())
     .with_idle_timeout_secs(0)
     .with_verdict_config(Some(test_verdict_config()));
     let server = tokio::spawn(serve(addr, app_state, pending()));
@@ -6230,6 +6301,10 @@ async fn assert_verdict_rejection_is_noop_then_valid(invalid_body: &str, expecte
         "expected 400 response, got {response}"
     );
     assert_eq!(response_json(&response)["error"]["code"], expected_code);
+    assert!(
+        !history_dir.path().join("review").exists(),
+        "rejected verdict must not create a history archive"
+    );
     assert!(
         stdout_string(&stdout).is_empty(),
         "rejected verdict must not emit session.done"
@@ -6264,6 +6339,12 @@ async fn assert_verdict_rejection_is_noop_then_valid(invalid_body: &str, expecte
         stdout.contains("needs work"),
         "valid retry should carry verdict feedback: {stdout}"
     );
+    let archive_path = single_json_file(&history_dir.path().join("review"));
+    let archived: Value = serde_json::from_str(
+        &fs::read_to_string(archive_path).expect("valid retry should create an archive"),
+    )
+    .expect("history archive JSON");
+    assert_eq!(archived["verdict"]["feedback"], "needs work");
 }
 
 #[tokio::test]

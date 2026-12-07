@@ -282,6 +282,7 @@ Agents should use the exact URLs in `session.started.payload.endpoints` rather t
 | `GET` | `/api/files/{fileId}/blocks` | Server's commentable-block segmentation (`index`, `snippet`, `breadcrumb`, `sourceVersion`) for computing anchors |
 | `POST` | `/api/threads` | Create a thread. `fileId` is required when several files are loaded. Image threads add `imageAnchor`; HTML threads add `elementAnchor`; code-block threads may add `lineRange`. Optional `kind: "agent"` stores `text` as the opening take. Optional `sourceVersion` returns `409 stale_source_version` when the document changed. |
 | `POST` | `/api/threads/{id}/replies` | Add a **human** reply |
+| `POST` | `/api/threads/{id}/activity` | Set temporary working status on an open thread |
 | `POST` | `/api/threads/{id}/takes` | Add an **agent** take |
 | `POST` | `/api/threads/{id}/resolve` | Resolve a thread; optional `{decision}` body |
 | `POST` | `/api/threads/{id}/unresolve` | Unresolve |
@@ -326,7 +327,7 @@ What the skill handles:
 
 - Launching `discuss <file>` as a background task
 - Streaming stdout events via the agent's monitor-type tool, or via the polling fallback ([`skills/discuss/poller.sh`](skills/discuss/poller.sh)) when no such tool exists
-- Posting takes in response to user-opened threads
+- Posting activity and takes for human comments and follow-ups with [`thread-action.py`](skills/discuss/thread-action.py) (Python 3)
 - Pre-annotating agent-edited documents with `kind: "agent"` threads
 - Pushing regenerated markdown or saved static HTML via `POST /api/source`, or adding HTML via `POST /api/files`
 - Self-bootstrapping the binary if it isn't installed

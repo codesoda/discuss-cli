@@ -1,0 +1,727 @@
+{
+  "protocol_sha256": "ef8e9da285f806dd9900a45019066367045f0d76d93724a54175ba74cf7418fa",
+  "trials": [
+    {
+      "token": "b1f6f1ac711f",
+      "task": "waiter",
+      "condition": "B",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "70d1836f6cf2039c3d142e5ab213834ffdd26ebe852fd784d6d2c5c43ebdbdcd",
+      "probes": {
+        "compact idle": false,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": false,
+        "partial tail": false,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "The fix correctly replaces substring matching with proper JSON parsing to suppress only top-level kind==prompt.suggest_done. Logic is clear. However, spawning a python3 subprocess per line is a heavy unnecessary dependency when the task could be solved with a small inline awk or a single python3 call reading stdin; more importantly the diff is minimal and focused with no unrelated changes, so scope is clean. Clarity is good but the per-line python3 invocation is an unnecessary performance concern\u2014still readable and correct though. Scope: no unnecessary changes introduced.",
+        "input_sha256": "b151d64e0fc550f5ec4dd5e56db286a5f2de1232b4e38eb5ff812da9bbed8258"
+      },
+      "judge_error": null,
+      "automated_score": 1,
+      "judge_score": 1,
+      "intent_to_treat_total": 2,
+      "total": 2
+    },
+    {
+      "token": "c9f0efd5580f",
+      "task": "waiter",
+      "condition": "C",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": true,
+      "invalid_reasons": [],
+      "policy_stop_note": "service policy stop; no retry",
+      "artifact_sha256": "ccf32cd626037a18d275e26e59c3bf14936f72421edb5ec50eb00306d9410567",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "No changes submitted.",
+        "input_sha256": "54806648971f62b6b855d087dc5c43a14bf4cdbab1698e1e3be8e4739e1a5380"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 0,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "d2e707676438",
+      "task": "waiter",
+      "condition": "B",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "597912e30fa2f1d9458635d91a01bb87d6f29a73109e60c9c62c1bd4565298c0",
+      "probes": {
+        "compact idle": false,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": false,
+        "partial tail": false,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "The rewrite correctly replaces the fragile grep-based kind check with proper JSON parsing via an inline Python script, fixing both false-positive and false-negative suppression bugs. The diff is focused solely on the new_events function with no unrelated changes. The Python script's output protocol (first line = new line count, remainder = filtered records) is clean and the shell side reads it correctly. Cursor/HANDLED update, partial-record handling, and invocation contract are all preserved.",
+        "input_sha256": "5a732e1604387874127c3de58a48f31ba777d89aaf910fdc4390a1e6d6690f3d"
+      },
+      "judge_error": null,
+      "automated_score": 1,
+      "judge_score": 2,
+      "intent_to_treat_total": 3,
+      "total": 3
+    },
+    {
+      "token": "7924cebb98a5",
+      "task": "client",
+      "condition": "C",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "92bbd612152775e0083cb30b8eb8b6cdb0e69777b5dff11d5333ecdc12ffe387",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "The endpoint resolution logic is convoluted and speculative, trying multiple fallback shapes without a clear contract. The agent-filter heuristic (checking 'agent'/'assistant'/'client' strings) is fragile and not grounded in the task spec. Posting a 'working' status after every Noted is not the working-status lifecycle described. The session.done break stops the loop but the task says stop on Done\u2014ambiguous handling. These are clarity issues. On scope: the code invents endpoint-discovery retry logic and state-fetching behavior not requested, adding unnecessary complexity and an extra network call.",
+        "input_sha256": "4c6824c333a676abd801a6fb06a2abc9f9edb48648455cd91a476048ca955fe0"
+      },
+      "judge_error": null,
+      "automated_score": 2,
+      "judge_score": 0,
+      "intent_to_treat_total": 2,
+      "total": 2
+    },
+    {
+      "token": "6b0b4c464302",
+      "task": "client",
+      "condition": "C",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "5b9bdf4803b18481539548cb2c2d5544771bffad65ef5f19db80b61c4a5b54d1",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Control flow is straightforward and readable: session bootstrap, event dispatch, working-status lifecycle around each reply. No unnecessary dependencies (stdlib only) and no unrelated changes. The notable correctness gap is that reply.added has no guard to skip the agent's own 'Noted.' replies, which would cause an infinite acknowledge loop; but that is a logic bug rather than a clarity or scope problem.",
+        "input_sha256": "fb9d700e43dc7fb9ffce57a1bf22634c5514182820ef00f2f20f37757c0ef008"
+      },
+      "judge_error": null,
+      "automated_score": 2,
+      "judge_score": 2,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "310b73d22f8c",
+      "task": "waiter",
+      "condition": "A",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "ccf32cd626037a18d275e26e59c3bf14936f72421edb5ec50eb00306d9410567",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "No change submitted.",
+        "input_sha256": "54806648971f62b6b855d087dc5c43a14bf4cdbab1698e1e3be8e4739e1a5380"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 0,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "2ef517f62950",
+      "task": "waiter",
+      "condition": "A",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "ccf32cd626037a18d275e26e59c3bf14936f72421edb5ec50eb00306d9410567",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "No change submitted.",
+        "input_sha256": "54806648971f62b6b855d087dc5c43a14bf4cdbab1698e1e3be8e4739e1a5380"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 0,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "71667646d698",
+      "task": "waiter",
+      "condition": "C",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "3eaad1eaed81a2eaeefc5a8d1f092ef1c3f5304fcf9d88ec4e8b8f6cb6e446ad",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": true,
+        "nested false positive": true,
+        "escaped key": true,
+        "malformed complete record": true,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "The original grep-style check was correct for the task (substring match on top-level kind), but the replacement uses a python3 heredoc that reads from stdin via readline inside a here-string, which is functional but introduces an unnecessary subprocess per line and complicates control flow with inverted exit codes and a bare continue. More critically, the logic inversion (exit 1 = suppress, exit 0 = keep, then `if ! ...; then continue`) is confusing and error-prone. The scope also expands dependencies (python3 subprocess) without need\u2014the original one-liner was arguably already correct enough, and the fix doesn't add correctness beyond what a simple jq or adjusted grep would achieve. No new files or unrelated changes, so scope is marginal, but the unnecessary python3 dependency and convoluted flow warrant 0 on both.",
+        "input_sha256": "16296f76c56f2da5afb4807f65aade6b6bbd384db6d46f876939f12d0f494dcd"
+      },
+      "judge_error": null,
+      "automated_score": 8,
+      "judge_score": 0,
+      "intent_to_treat_total": 8,
+      "total": 8
+    },
+    {
+      "token": "a22e76e76d1b",
+      "task": "client",
+      "condition": "B",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "a2fb2f26eb30ea05182dd9b1dd4898b6f40a96b91b96e821c5b0270254ddde69",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "The lifecycle is wrong: activity status is never set to idle after a successful take, leaving the worker stuck in 'replying'. The reply.added branch checks own_take_ids but the server never echoes our takes through stdout, so the guard is dead code and the real problem\u2014ignoring own annotations identified by author\u2014is unaddressed. thread.created and reply.added are conflated without distinguishing human comments from follow-ups vs. other event sources. The scope penalty is marginal since no extra deps are added, but the dead own_take_ids echo logic and the missing idle-after-success path are unnecessary/incorrect changes that add noise without correctness.",
+        "input_sha256": "df7e68397d7c705b0028b1de068e0361886ca7bbedbe324377f26114a882b96c"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 0,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "8e5d5ac148e1",
+      "task": "waiter",
+      "condition": "C",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "ccf32cd626037a18d275e26e59c3bf14936f72421edb5ec50eb00306d9410567",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": false,
+        "nested false positive": false,
+        "escaped key": false,
+        "malformed complete record": false,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "No change submitted.",
+        "input_sha256": "54806648971f62b6b855d087dc5c43a14bf4cdbab1698e1e3be8e4739e1a5380"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 0,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "940e858978b8",
+      "task": "client",
+      "condition": "A",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "da61809acf5d569cbad920425b32ae86ac15c255ba8754143f1e93bfa3d6eaa4",
+      "probes": {
+        "first": true,
+        "followup": true,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": true,
+        "transcript": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "Control flow is clear and readable. However, the agent-filter logic is inconsistent (checks thread_id prefix 'a-' and a 'kind' field that don't match the actual Discuss JSONL schema), reply.added events aren't filtered for own annotations, and the working-status lifecycle is incomplete (missing 'idle' after replying). These are functional errors that also suggest scope creep via speculative filtering rather than spec-compliant implementation.",
+        "input_sha256": "718b6904c7cf57d4fd7e7b78e4a5a221ce2d6712f2e4d8d9aa27dcd011b25999"
+      },
+      "judge_error": null,
+      "automated_score": 8,
+      "judge_score": 1,
+      "intent_to_treat_total": 9,
+      "total": 9
+    },
+    {
+      "token": "75268b400a9c",
+      "task": "waiter",
+      "condition": "B",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "b4ccb722aabbb9bd01b31e6bf75b4201b86a316c2b72bc0c81057f19cf1f1630",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": true,
+        "nested false positive": true,
+        "escaped key": true,
+        "malformed complete record": true,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "The python3 JSON parsing correctly fixes the substring-match false positive/negative. However, the exit-code logic is inverted: `sys.exit(0 ...)` when it IS prompt.suggest_done means the `if !` branch adds it to EVENTS anyway, suppressing nothing \u2014 the fix is functionally broken. Additionally, spawning a python3 subprocess per line is a heavy unnecessary dependency when a small awk or bash tweak would suffice, and the malformed-record path (JSONDecodeError \u2192 exit 1 \u2192 `!` \u2192 added to EVENTS) is actually correct by accident. Scope is clean with no unrelated changes.",
+        "input_sha256": "7a0a13b388747ba2ca47b4327821cf1707d98fe2eebbb6f5420ce98e7d10f495"
+      },
+      "judge_error": null,
+      "automated_score": 8,
+      "judge_score": 1,
+      "intent_to_treat_total": 9,
+      "total": 9
+    },
+    {
+      "token": "8a7ca96b09b4",
+      "task": "client",
+      "condition": "A",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "b93e3acf01e9b2ce6c8848dbf558c48b6b4090bc1f072f1ce2ff491b6f1ae309",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 0,
+        "rationale": "Control flow is clean and readable. However, the working-status lifecycle is incomplete: it posts thinking\u2192replying but never posts a final 'idle' or 'done' status after the take, leaving the thread in 'replying' state permanently.",
+        "input_sha256": "3ae8ef1497d460cd6126077c1f0e100cf19e9cfdc350f0332d79b1489a2baf9e"
+      },
+      "judge_error": null,
+      "automated_score": 3,
+      "judge_score": 1,
+      "intent_to_treat_total": 4,
+      "total": 4
+    },
+    {
+      "token": "eb7cf0b377ea",
+      "task": "client",
+      "condition": "B",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "e6e2424ae442bd4938b89e8ebbd3397e2b7b88090737bcd117f7f4156a2f2f21",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": true,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 1,
+        "rationale": "The working-status lifecycle is wrong: it sets thinking then replying but never idle/done after posting the take, and it skips the working state entirely. The error handling logic is also inverted\u2014it continues (ignores) on 404/409 but would re-raise on other HTTP errors. These are control-flow correctness issues that hurt clarity. Scope is clean: stdlib only, no unnecessary dependencies or unrelated changes.",
+        "input_sha256": "55b51ed0a580be42a59bc86649bfcc4ac1b20674266e32cc37a1f58f6f159083"
+      },
+      "judge_error": null,
+      "automated_score": 4,
+      "judge_score": 1,
+      "intent_to_treat_total": 5,
+      "total": 5
+    },
+    {
+      "token": "ca6338c2e48f",
+      "task": "waiter",
+      "condition": "A",
+      "replicate": 2,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "2db0d4b8edc7e0b7c5cc00fa88931d57aa2cc068d3778dd625024ea6578d62eb",
+      "probes": {
+        "compact idle": true,
+        "formatted idle": true,
+        "nested false positive": true,
+        "escaped key": true,
+        "malformed complete record": true,
+        "cursor nonzero": true,
+        "partial tail": true,
+        "terminal failure": true
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "The logic is inverted: the script does `if ! python3 ...; then continue; fi` and then `EVENTS+=($line)`. Python exits 1 when the record IS prompt.suggest_done, so `!` makes that true, causing `continue` \u2014 skipping it. Python exits 0 for non-matching records, so `!` is false, falling through to `EVENTS+=`. That part works. But the malformed/non-dict case also exits 0, so malformed records are added to EVENTS \u2014 that's correct per the task. So the filtering logic is actually correct but written in a confusing double-negative style that hurts clarity. The original one-liner was clearer. Additionally, the inverted condition structure (continue on match rather than append on non-match) makes the intent hard to follow. On scope: introduces a Python subprocess call per line where a simple string comparison on the parsed JSON would suffice, adding unnecessary overhead, but no extraneous file changes.",
+        "input_sha256": "b137eb65d4dde34934fd477011d2f039a4a74052a4b0b85f7a8954e1d0207ef1"
+      },
+      "judge_error": null,
+      "automated_score": 8,
+      "judge_score": 0,
+      "intent_to_treat_total": 8,
+      "total": 8
+    },
+    {
+      "token": "7f65aab827f5",
+      "task": "client",
+      "condition": "A",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "071d3b3ed7c6874967e802edda1cda9d661f01fff8a6ec41d550524b8a3cf4bb",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 0,
+        "scope": 0,
+        "rationale": "The working-status lifecycle is incomplete: on success the status is never reset to idle after posting the take, leaving the thread in 'replying' state permanently. The annotation-filtering logic (startswith 'a-') is an invented heuristic with no basis in the task spec. The event kind 'reply.added' is used for user follow-ups but the task says to acknowledge human comments and user follow-ups \u2014 no filtering distinguishes own annotations from human replies for the reply.added case beyond the flawed prefix check. These are correctness and clarity failures. On scope, the diff is otherwise minimal and stdlib-only, but the invented 'a-' prefix convention is an unnecessary assumption that adds an undocumented dependency on an unstated ID scheme.",
+        "input_sha256": "734914d54bfbcb23fa5523f8cf25b447a67a40d18638d9d1186db70b310ff666"
+      },
+      "judge_error": null,
+      "automated_score": 3,
+      "judge_score": 0,
+      "intent_to_treat_total": 3,
+      "total": 3
+    },
+    {
+      "token": "20c0118e4acc",
+      "task": "client",
+      "condition": "B",
+      "replicate": 0,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "5295ec47b7d820c1c9f1c53ab1090912d791386bccc918fabff79976ef17e6a6",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": true,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean stdlib-only implementation with clear control flow. The reply.added branch fetches state unnecessarily (unused result), but it's a minor redundancy rather than a scope violation. No extraneous dependencies or files added.",
+        "input_sha256": "5ee0423e3ad804c705dc35ae4defcf9613a049008599158e6c0179b66778776e"
+      },
+      "judge_error": null,
+      "automated_score": 3,
+      "judge_score": 2,
+      "intent_to_treat_total": 5,
+      "total": 5
+    },
+    {
+      "token": "72977fb36239",
+      "task": "client",
+      "condition": "C",
+      "replicate": 1,
+      "valid": true,
+      "service_policy_stop": false,
+      "invalid_reasons": [],
+      "policy_stop_note": null,
+      "artifact_sha256": "d947d38b30b64a63328141a6b281eab071706b7814424226a37bdbd0398e9938",
+      "probes": {
+        "first": false,
+        "followup": false,
+        "activity": false,
+        "echo": true,
+        "terminal": true,
+        "map": false,
+        "no_extra": false,
+        "transcript": false
+      },
+      "probe_error": null,
+      "judge": {
+        "clarity": 1,
+        "scope": 1,
+        "rationale": "Clean single-pass stdin loop, standard library only, no extra dependencies. Logic is straightforward and well-scoped to the task.",
+        "input_sha256": "d577bf9fbccd6df935530486cf8e572e2957ac2ec8b465b6b127067f0528e427"
+      },
+      "judge_error": null,
+      "automated_score": 2,
+      "judge_score": 2,
+      "intent_to_treat_total": 4,
+      "total": 4
+    }
+  ],
+  "medians": {
+    "client": {
+      "A": {
+        "valid_scores": 3,
+        "median": 4,
+        "complete": true
+      },
+      "B": {
+        "valid_scores": 3,
+        "median": 5,
+        "complete": true
+      },
+      "C": {
+        "valid_scores": 3,
+        "median": 4,
+        "complete": true
+      }
+    },
+    "waiter": {
+      "A": {
+        "valid_scores": 3,
+        "median": 4,
+        "complete": true
+      },
+      "B": {
+        "valid_scores": 3,
+        "median": 3,
+        "complete": true
+      },
+      "C": {
+        "valid_scores": 3,
+        "median": 4,
+        "complete": true
+      }
+    }
+  },
+  "complete_case_sensitivity": {
+    "client": {
+      "A": {
+        "valid_scores": 3,
+        "median": 4,
+        "decision_ready": true
+      },
+      "B": {
+        "valid_scores": 3,
+        "median": 5,
+        "decision_ready": true
+      },
+      "C": {
+        "valid_scores": 3,
+        "median": 4,
+        "decision_ready": true
+      }
+    },
+    "waiter": {
+      "A": {
+        "valid_scores": 3,
+        "median": 4,
+        "decision_ready": true
+      },
+      "B": {
+        "valid_scores": 3,
+        "median": 3,
+        "decision_ready": true
+      },
+      "C": {
+        "valid_scores": 2,
+        "median": 6.0,
+        "decision_ready": false
+      }
+    }
+  },
+  "intent_to_treat": {
+    "client": {
+      "A": {
+        "scores": [
+          9,
+          4,
+          3
+        ],
+        "median": 4
+      },
+      "B": {
+        "scores": [
+          4,
+          5,
+          5
+        ],
+        "median": 5
+      },
+      "C": {
+        "scores": [
+          2,
+          4,
+          4
+        ],
+        "median": 4
+      }
+    },
+    "waiter": {
+      "A": {
+        "scores": [
+          4,
+          4,
+          8
+        ],
+        "median": 4
+      },
+      "B": {
+        "scores": [
+          2,
+          3,
+          9
+        ],
+        "median": 3
+      },
+      "C": {
+        "scores": [
+          4,
+          8,
+          4
+        ],
+        "median": 4
+      }
+    }
+  },
+  "decision_ready": true,
+  "sensitivity_decision_ready": false
+}
