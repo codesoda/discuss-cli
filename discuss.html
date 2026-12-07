@@ -3063,36 +3063,9 @@
     return ta ? ta.value : (draft ? draft.text : fallback);
   }
 
-  // ---------- Server-sent events ----------
-  const SSE_EVENT_KINDS = [
-    'stream.sync',
-    'thread.created',
-    'thread.deleted',
-    'thread.activity',
-    'thread.resolved',
-    'thread.unresolved',
-    'reply.added',
-    'take.added',
-    'draft.updated',
-    'draft.cleared',
-    'source.updated',
-    'file.added',
-    'anchors.resolved',
-    'pr.imported',
-    'pr.file.viewed',
-    'pr.file.unviewed',
-    'pr.draft.ready',
-    'pr.publication.failed',
-    'pr.publication.succeeded',
-    'source.save_failed',
-    'proposal.created',
-    'proposal.accepted',
-    'proposal.discarded',
-    'proposal.hold_changed',
-    'agent.status',
-  ];
-  const SSE_RECONNECT_DELAY_MS = 1000;
-  let eventSource = null;
+  // ---------- Server events (WebSocket) ----------
+  const EVENT_RECONNECT_DELAY_MS = 1000;
+  let eventSocket = null;
   let eventReconnectTimer = null;
   let prImportReloaded = false;
   let prReconcileInFlight = false;
@@ -3109,7 +3082,7 @@
   let reviewMutationGeneration = 0;
   const bufferedReviewEvents = [];
   const dirtyDraftKeys = new Set();
-  // Values sent for each dirty key, in send order, whose SSE echo is still due.
+  // Values sent for each dirty key, in send order, whose event echo is still due.
   const pendingDraftEchoes = new Map();
   const suppressedDraftKeys = new Set();
 
@@ -3334,7 +3307,7 @@
       console.warn('Failed to reconcile review state:', error);
       failed = true;
       reviewSyncWanted = true;
-      setTimeout(startReviewReconcile, SSE_RECONNECT_DELAY_MS);
+      setTimeout(startReviewReconcile, EVENT_RECONNECT_DELAY_MS);
     } finally {
       reviewFetchInFlight = false;
       flushReviewEvents();
@@ -3377,39 +3350,57 @@
       // Never replace controls in an editing/confirming modal: they may hold
       // newer unsaved text than the server snapshot.
     } catch (error) {
-      console.warn('Failed to reconcile PR session after SSE reconnect:', error);
+      console.warn('Failed to reconcile PR session after event socket reconnect:', error);
     } finally {
       prReconcileInFlight = false;
     }
   }
 
+  function eventSocketUrl() {
+    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${scheme}//${window.location.host}/api/ws`;
+  }
+
   function startEventStream() {
     if (reviewComplete) return;
-    if (!('EventSource' in window)) {
-      console.warn('EventSource is not supported; live updates are disabled.');
+    if (!('WebSocket' in window)) {
+      console.warn('WebSocket is not supported; live updates are disabled.');
       return;
     }
-    if (eventSource || eventReconnectTimer) return;
+    if (eventSocket || eventReconnectTimer) return;
 
-    const source = new EventSource('/api/events?client=page');
-    eventSource = source;
-    source.onopen = () => { reconcilePrSessionFromServer(); refreshAgentStatuses(); loadProposals(); };
-    SSE_EVENT_KINDS.forEach(kind => {
-      source.addEventListener(kind, (event) => {
-        const payload = parseEventPayload(kind, event);
-        if (!payload || eventSource !== source) return;
-        if (kind === 'stream.sync') {
-          reviewSyncWatermark = Math.max(reviewSyncWatermark, Number(payload.reviewRevision) || 0);
-          requestReviewReconcile();
-        } else if (REVIEW_EVENT_KINDS.has(kind)) receiveReviewEvent(kind, payload);
-        else applyServerEvent(kind, payload);
-      });
-    });
-    source.onerror = () => {
-      if (eventSource === source) eventSource = null;
-      source.close();
+    const socket = new WebSocket(eventSocketUrl());
+    eventSocket = socket;
+    socket.onopen = () => { reconcilePrSessionFromServer(); refreshAgentStatuses(); loadProposals(); };
+    socket.onmessage = (message) => {
+      const event = parseEventMessage(message.data);
+      if (!event || eventSocket !== socket) return;
+      const kind = event.kind;
+      const payload = event.payload || {};
+      if (kind === 'stream.sync') {
+        reviewSyncWatermark = Math.max(reviewSyncWatermark, Number(payload.reviewRevision) || 0);
+        requestReviewReconcile();
+      } else if (REVIEW_EVENT_KINDS.has(kind)) receiveReviewEvent(kind, payload);
+      else applyServerEvent(kind, payload);
+    };
+    // A failed connection fires `error` then `close`, so `close` alone
+    // drives the reconnect.
+    socket.onclose = () => {
+      if (eventSocket === socket) eventSocket = null;
       scheduleEventReconnect();
     };
+  }
+
+  function stopEventStream() {
+    if (eventReconnectTimer) {
+      clearTimeout(eventReconnectTimer);
+      eventReconnectTimer = null;
+    }
+    if (eventSocket) {
+      eventSocket.onclose = null;
+      eventSocket.close();
+      eventSocket = null;
+    }
   }
 
   function scheduleEventReconnect() {
@@ -3418,15 +3409,15 @@
     eventReconnectTimer = setTimeout(() => {
       eventReconnectTimer = null;
       startEventStream();
-    }, SSE_RECONNECT_DELAY_MS);
+    }, EVENT_RECONNECT_DELAY_MS);
   }
 
-  function parseEventPayload(kind, event) {
-    if (!event.data) return {};
+  function parseEventMessage(data) {
     try {
-      return JSON.parse(event.data);
+      const event = JSON.parse(data);
+      return event && typeof event.kind === 'string' ? event : null;
     } catch (error) {
-      console.error(`Failed to parse ${kind} SSE payload:`, error);
+      console.error('Failed to parse server event:', error);
       return null;
     }
   }
@@ -3658,7 +3649,7 @@
 
   function applySourceUpdatedEvent(payload) {
     if (!payload || typeof payload.renderedHtml !== 'string') return;
-    // A block-edit PATCH response and its SSE broadcast both land here; the
+    // A block-edit PATCH response and its event broadcast both land here; the
     // second delivery of the same version is a no-op.
     const incomingVersion = parseInt(payload.sourceVersion, 10);
     const updatedFileId = payload.fileId ? String(payload.fileId) : DEFAULT_FILE_ID;
@@ -3828,34 +3819,6 @@
     });
   }
 
-  // ---------- Heartbeat ----------
-  const HEARTBEAT_INTERVAL_MS = 30000;
-  let heartbeatTimer = null;
-
-  function sendHeartbeat() {
-    if (reviewComplete) return;
-    fetch('/api/heartbeat', {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      keepalive: true,
-    }).catch(error => {
-      console.warn('Failed to send heartbeat:', error);
-    });
-  }
-
-  function startHeartbeat() {
-    if (reviewComplete) return;
-    if (heartbeatTimer) return;
-    sendHeartbeat();
-    heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
-  }
-
-  function stopHeartbeat() {
-    if (!heartbeatTimer) return;
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
-
   function showDoneBanner(verdictSummary = null) {
     const banner = document.getElementById('done-banner');
     if (!banner) return;
@@ -3922,15 +3885,7 @@
     clearAllThreadActivity();
     setInspectMode(false);
     document.body.classList.add('review-complete');
-    stopHeartbeat();
-    if (eventReconnectTimer) {
-      clearTimeout(eventReconnectTimer);
-      eventReconnectTimer = null;
-    }
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-    }
+    stopEventStream();
     if (newThreadEditor) closeNewThreadEditor();
     if (blockEditor) cancelBlockEditor();
     // Leaving edit mode here is a consequence of finishing, not a choice: the
@@ -6621,7 +6576,7 @@
   }
 
   function renderAllThreads() {
-    // A previous save/SSE echo may render while the next comment is being typed.
+    // A previous save/event echo may render while the next comment is being typed.
     const pendingEditor = threadsHost.querySelector('.html-thread-editor');
     const editorFocus = pendingEditor?.contains(document.activeElement) ? document.activeElement : null;
     pendingEditor?.remove();
@@ -7128,7 +7083,7 @@
     document.querySelectorAll('#doc-content [data-anchor-idx].in-range').forEach(el => el.classList.remove('in-range'));
     document.querySelectorAll('.line-numbers-rows > span.draft-active-line').forEach(span => span.classList.remove('draft-active-line'));
     // Re-render deferred HTML detachment changes only after the editor is
-    // safely removed; resolver SSE echoes must never erase an in-flight draft.
+    // safely removed; resolver event echoes must never erase an in-flight draft.
     if (htmlThreadStateNeedsRender) {
       htmlThreadStateNeedsRender = false;
       renderAllThreads();
@@ -8241,7 +8196,7 @@
         body: { markdown: value, sourceVersion: editor.sourceVersion, fileId: editor.fileId },
       });
       blockEditorStashes.delete(editor.fileId);
-      // The SSE broadcast may have re-rendered already (it closes the editor
+      // The event broadcast may have re-rendered already (it closes the editor
       // via the committing flag); if not, apply the response directly — the
       // version guard makes the duplicate a no-op.
       if (blockEditor === editor) closeBlockEditor(false);
@@ -9485,7 +9440,7 @@
         && !eventDraft.summaryPending
         && Number(eventDraft.revision) >= Number(responseDraft?.revision);
       prModalState.prepareAccepted = true;
-      // The SSE handler has already rendered the newer ready draft. Do not
+      // The event handler has already rendered the newer ready draft. Do not
       // redraw it here and erase typing that began while this request settled.
       if (readyEventArrived) return;
       const draft = responseDraft;
@@ -10473,15 +10428,10 @@
     resumePrSessionUi();
     loadProposals();
     startEventStream();
-    startHeartbeat();
     setTimeout(scheduleReposition, 600);
     setTimeout(scheduleReposition, 1500);
   });
-  window.addEventListener('beforeunload', () => {
-    stopHeartbeat();
-    if (eventReconnectTimer) clearTimeout(eventReconnectTimer);
-    if (eventSource) eventSource.close();
-  });
+  window.addEventListener('beforeunload', stopEventStream);
   window.addEventListener('load', scheduleReposition);
   window.addEventListener('resize', reposition);
 })();

@@ -66,7 +66,7 @@ async function profile(context, name, config) {
     for (const thread of threads) {
       const page = await context.newPage(); pages.push(page); page.setDefaultTimeout(20000);
       await page.goto(base, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => window.__perfSseOpen === true);
+      await page.waitForFunction(() => window.__perfStreamOpen === true);
       await page.locator(`.thread-marker[data-thread-id="${thread.id}"]`).first().click();
       await page.locator(`.thread[data-thread-id="${thread.id}"] .followup textarea`).waitFor();
     }
@@ -182,9 +182,9 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.route('**/*', route => ['127.0.0.1', 'localhost'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
   await context.addInitScript(() => {
-    const Native = window.EventSource;
-    window.EventSource = class extends Native {
-      constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfSseOpen = true; }); }
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfStreamOpen = true; }); }
     };
   });
   const requested = process.env.DELAY_PROFILES?.split(',') || Object.keys(workload.profiles);

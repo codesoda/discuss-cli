@@ -109,13 +109,19 @@ const cardState = (id, orphaned) => `(() => {
 })()`;
 const attached = id => cardState(id, false);
 const detached = id => cardState(id, true);
-const eventSourceHook = `
-  window.EventSource = class SmokeEventSource extends EventSource {
-    constructor(url, options) {
-      super(url, options);
-      if (url.includes('/api/events?client=page')) window.__smokeEventSource = this;
+// The hook records the page event socket. __smokeDropStream() closes it and
+// sends reconnect attempts to a closed port until __smokeRestoreStream(), so
+// events sent meanwhile really are missed.
+const eventSocketHook = `
+  window.WebSocket = class SmokeSocket extends WebSocket {
+    constructor(url, protocols) {
+      const page = String(url).includes('/api/ws');
+      super(page && window.__smokeStreamDown ? 'ws://127.0.0.1:1/' : url, protocols);
+      if (page) window.__smokeSocket = this;
     }
   };
+  window.__smokeDropStream = () => { window.__smokeStreamDown = true; window.__smokeSocket.close(); };
+  window.__smokeRestoreStream = () => { window.__smokeStreamDown = false; };
 `;
 const online = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
 const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 };
@@ -129,9 +135,9 @@ try {
   await first.send('Runtime.enable');
   await first.send('Page.enable');
   await first.send('Network.enable');
-  // CDP offline does not necessarily close an already-open EventSource. Force
-  // its normal error/reconnect path so these events really are missed.
-  await first.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSourceHook });
+  // CDP offline does not close an already-open WebSocket, so the tests drop
+  // the page stream through the hook.
+  await first.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSocketHook });
   await first.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
   await first.send('Page.navigate', { url: discussUrl });
   await first.waitFor(`!!document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')`, 'initial prototype');
@@ -221,21 +227,22 @@ try {
     await first.send('Fetch.disable');
     await first.send('Network.setBlockedURLs', { urls: [] });
   }
-  await first.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  await first.evaluate(`window.__smokeSocket.close()`);
   await first.waitFor(frameText('Retry after blocked frame'), 'iframe retries same version after stream.sync', 250);
   console.log('PASS blocked iframe navigation retries after stream.sync');
 
   const addedPath = path.join(fixtureDir, 'added.html');
   fs.writeFileSync(addedPath, html('Added file'));
   await first.send('Network.emulateNetworkConditions', offline);
-  assert.equal(await first.evaluate(`!!window.__smokeEventSource?.onerror`), true, 'page stream is connected');
-  await first.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  assert.equal(await first.evaluate(`window.__smokeSocket?.readyState === 1`), true, 'page stream is connected');
+  await first.evaluate(`window.__smokeDropStream()`);
   let added;
   try {
     await api('/api/source', { fileId: 'f-1', html: html('Missed while offline') });
     added = await api('/api/files', { path: addedPath });
     assert.equal(await first.evaluate(`!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]') && !(${frameText('Missed while offline')})`), true, 'offline tab has not received either update');
   } finally {
+    await first.evaluate(`window.__smokeRestoreStream()`);
     await first.send('Network.emulateNetworkConditions', online);
   }
   await first.waitFor(`!!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]')`, 'missed file recovered', 250);
@@ -288,14 +295,14 @@ try {
   await second.send('Runtime.enable');
   await second.send('Page.enable');
   await second.send('Network.enable');
-  await second.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSourceHook });
+  await second.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSocketHook });
   await second.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
   await second.send('Page.navigate', { url: discussUrl });
   await second.waitFor(frameText('Updated while inactive'), 'second tab initial version');
-  await second.waitFor(`!!window.__smokeEventSource?.onerror`, 'second tab event stream');
+  await second.waitFor(`window.__smokeSocket?.readyState === 1`, 'second tab event stream');
   const oldVersion = await second.evaluate(`document.querySelector('.prototype-frame').contentDocument.querySelector('script[src*="discuss-inspect"]').dataset.discussSourceVersion`);
   await second.send('Network.emulateNetworkConditions', offline);
-  await second.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  await second.evaluate(`window.__smokeDropStream()`);
   try {
     await browser.send('Target.activateTarget', { targetId: target.id });
     await api('/api/source', { fileId: 'f-1', html: html('Missing in second tab', false) });
@@ -325,6 +332,7 @@ try {
     assert.equal(staleResponse.status, 409, 'server rejects the stale tab version');
     await second.evaluate(`document.querySelector('.prototype-frame').contentWindow.eval(${JSON.stringify(`parent.postMessage({type: 'discuss:anchors-resolved', sourceVersion: ${Number(oldVersion)}, detached: [${JSON.stringify(id)}]}, location.origin)`)})`);
   } finally {
+    await second.evaluate(`window.__smokeRestoreStream()`);
     await second.send('Network.emulateNetworkConditions', online);
   }
   // The inspector resolves anchors in requestAnimationFrame, which Chrome
