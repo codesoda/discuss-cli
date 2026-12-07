@@ -7,6 +7,11 @@ description = "A Rust CLI for live bidirectional markdown review sessions."
 repository = "https://github.com/codesoda/discuss-cli"
 license = "MIT"
 
+[workspace]
+members = ["crates/discuss-relay-protocol"]
+# Plain `cargo build`, `clippy` and `test` at the root cover every member.
+default-members = [".", "crates/discuss-relay-protocol"]
+
 [profile.release]
 strip = true
 lto = true

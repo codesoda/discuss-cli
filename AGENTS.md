@@ -70,6 +70,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## Rust Patterns
 
+- The repository is a Cargo workspace. `crates/discuss-relay-protocol` holds the wire types and binary frame codec shared with a relay; it depends on `serde` only, and its optional `ts` feature (ts-rs) must stay off by default so the `discuss` binary never builds it. Both packages are `default-members`, so plain `cargo` commands at the root cover them.
 - Shared fallible APIs should use `discuss::DiscussError` and `discuss::Result`, re-exported from `src/lib.rs`.
 - Keep clap argument definitions in `src/cli.rs`; `src/main.rs` should stay thin and map app errors through `discuss::exit_code_for_error`.
 - Config defaults and TOML parsing live in `src/config.rs`; use `Config::from_toml_str` when parsing file contents so errors preserve the config path and line/column location.
