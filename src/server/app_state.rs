@@ -16,7 +16,8 @@ use crate::Config;
 use crate::events::{Event, EventEmitter, EventKind};
 use crate::history;
 use crate::pr::{GithubPrUrl, PrPhase, PrReviewState};
-use crate::prefs;
+use crate::prefs::{self, UiPrefs};
+use crate::relay::RelaySession;
 use crate::sse::{BroadcastEvent, EventBus};
 use crate::state::{
     DemoScenarioLink, File, FileId, FileKind, SharedState, Source, State, ThreadId, default_file_id,
@@ -107,6 +108,10 @@ pub struct AppState {
     live_frame_url: Arc<Option<String>>,
     demo_scenarios: Arc<Option<Vec<DemoScenarioLink>>>,
     offline_demo: Arc<AtomicBool>,
+    relay: Option<Arc<RelaySession>>,
+    /// Preference changes made during a shared session. They are never
+    /// written to disk, because a remote browser can make them.
+    session_prefs: Arc<Mutex<UiPrefs>>,
     pub(crate) pr_review: Option<Arc<std::sync::RwLock<PrReviewState>>>,
     pr_execution_mode: Arc<std::sync::RwLock<PrExecutionMode>>,
     next_thread_number: Arc<AtomicU64>,
@@ -154,6 +159,8 @@ impl AppState {
             live_frame_url: Arc::new(None),
             demo_scenarios: Arc::new(None),
             offline_demo: Arc::new(AtomicBool::new(false)),
+            relay: None,
+            session_prefs: Arc::new(Mutex::new(UiPrefs::default())),
             pr_review: None,
             pr_execution_mode: Arc::new(std::sync::RwLock::new(PrExecutionMode::AgentEvent)),
             next_thread_number: Arc::new(AtomicU64::new(1)),
@@ -660,6 +667,13 @@ impl AppState {
         self
     }
 
+    /// Publishes this session through the relay. The server opens the
+    /// publisher socket when it starts serving.
+    pub fn with_relay(mut self, relay: RelaySession) -> Self {
+        self.relay = Some(Arc::new(relay));
+        self
+    }
+
     pub(crate) fn with_shared_demo_lifecycle(mut self, owner: &AppState) -> Self {
         self.emitter = owner.emitter.clone();
         self.done_started = owner.done_started.clone();
@@ -730,6 +744,33 @@ impl AppState {
 
     pub(super) fn is_offline_demo(&self) -> bool {
         self.offline_demo.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn relay(&self) -> Option<&Arc<RelaySession>> {
+        self.relay.as_ref()
+    }
+
+    pub(super) fn is_shared(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    /// The preferences a page should render with: the saved ones, plus any
+    /// change made during a shared session.
+    pub(super) fn current_prefs(&self) -> UiPrefs {
+        let saved = prefs::load(&self.prefs_path);
+        match self.session_prefs.lock() {
+            Ok(session) => saved.merged_with(&session),
+            Err(_) => saved,
+        }
+    }
+
+    /// Applies a preference change for this session only and returns the
+    /// preferences now in effect.
+    pub(super) fn merge_session_prefs(&self, patch: &UiPrefs) -> UiPrefs {
+        if let Ok(mut session) = self.session_prefs.lock() {
+            *session = session.clone().merged_with(patch);
+        }
+        self.current_prefs()
     }
 
     pub(crate) fn signal_shutdown(&self) {

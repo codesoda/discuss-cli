@@ -20,7 +20,8 @@ pub fn exit_code_for_error(error: &DiscussError) -> i32 {
         | DiscussError::UpdateCheckError { .. }
         | DiscussError::UpdateError { .. }
         | DiscussError::PrError { .. }
-        | DiscussError::DiffError { .. } => EXIT_GENERIC_FAILURE,
+        | DiscussError::DiffError { .. }
+        | DiscussError::RelayError { .. } => EXIT_GENERIC_FAILURE,
     }
 }
 

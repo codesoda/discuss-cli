@@ -947,7 +947,7 @@ mod tests {
         assert!(page.contains("window.location.reload();"));
         assert!(page.contains("markReviewComplete({"));
         assert!(page.contains(
-            "socket.onopen = () => { reconcilePrSessionFromServer(); refreshAgentStatuses(); loadProposals(); };"
+            "socket.onopen = () => { eventReconnectDelay = EVENT_RECONNECT_DELAY_MS; reconcilePrSessionFromServer(); if (!isSharedSession()) { refreshAgentStatuses(); loadProposals(); } };"
         ));
         assert!(
             page.contains("if (localSession.phase === 'loading' && remote.phase !== 'loading')")

@@ -1887,6 +1887,7 @@
   .inline-block-edit::before { content: '✎'; }
   .inline-block-edit:hover { color: var(--accent); }
   body.edit-file-readonly #rewrite-wrap { display: none; }
+  body.shared-session #hold-toggle { display: none; }
   #rewrite-toggle[hidden] { display: none; }
   body.edit-mode:not(.edit-file-readonly) #doc-content [data-anchor-idx] { cursor: text; }
   body.edit-mode:not(.edit-file-readonly) #doc-content [data-anchor-idx]:hover {
@@ -3065,8 +3066,15 @@
 
   // ---------- Server events (WebSocket) ----------
   const EVENT_RECONNECT_DELAY_MS = 1000;
+  // A page left open after its session is gone keeps retrying, so the wait
+  // doubles up to this limit instead of knocking once a second forever.
+  const EVENT_RECONNECT_MAX_DELAY_MS = 30000;
+  // The server closes the socket with this code when the session has ended
+  // and will not come back.
+  const EVENT_CLOSE_SESSION_ENDED = 4410;
   let eventSocket = null;
   let eventReconnectTimer = null;
+  let eventReconnectDelay = EVENT_RECONNECT_DELAY_MS;
   let prImportReloaded = false;
   let prReconcileInFlight = false;
   const REVIEW_EVENT_KINDS = new Set([
@@ -3371,7 +3379,8 @@
 
     const socket = new WebSocket(eventSocketUrl());
     eventSocket = socket;
-    socket.onopen = () => { reconcilePrSessionFromServer(); refreshAgentStatuses(); loadProposals(); };
+    // A shared session has no agent-status or proposal routes.
+    socket.onopen = () => { eventReconnectDelay = EVENT_RECONNECT_DELAY_MS; reconcilePrSessionFromServer(); if (!isSharedSession()) { refreshAgentStatuses(); loadProposals(); } };
     socket.onmessage = (message) => {
       const event = parseEventMessage(message.data);
       if (!event || eventSocket !== socket) return;
@@ -3385,8 +3394,12 @@
     };
     // A failed connection fires `error` then `close`, so `close` alone
     // drives the reconnect.
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (eventSocket === socket) eventSocket = null;
+      if (event && event.code === EVENT_CLOSE_SESSION_ENDED) {
+        if (!reviewComplete) markReviewComplete();
+        return;
+      }
       scheduleEventReconnect();
     };
   }
@@ -3409,7 +3422,8 @@
     eventReconnectTimer = setTimeout(() => {
       eventReconnectTimer = null;
       startEventStream();
-    }, EVENT_RECONNECT_DELAY_MS);
+    }, eventReconnectDelay);
+    eventReconnectDelay = Math.min(eventReconnectDelay * 2, EVENT_RECONNECT_MAX_DELAY_MS);
   }
 
   function parseEventMessage(data) {
@@ -7978,8 +7992,16 @@
   let blockEditor = null; // { el, textarea, target, fileId, anchorIdx, sourceVersion, original, committing, cancelled }
   const blockEditorStashes = new Map(); // fileId -> draft stashed across re-renders and file switches
 
+  // A shared session is open to browsers on other machines. They can read
+  // and comment, but nothing they do may write to the sharing machine, so
+  // editing, rewrites and held-change review are off for the whole session.
+  function isSharedSession() {
+    return window.__DISCUSS_INITIAL_STATE__?.sharedSession === true;
+  }
+  if (isSharedSession()) document.body.classList.add('shared-session');
+
   function activeFileIsEditable() {
-    return fileKind() === 'markdown';
+    return !isSharedSession() && fileKind() === 'markdown';
   }
 
   function syncEditReadonlyClass() {

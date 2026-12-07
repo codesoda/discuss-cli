@@ -16,7 +16,7 @@ use crate::assets;
 use crate::sse::BroadcastEvent;
 use crate::state::{File, FileId, FileKind};
 use crate::update::{self, VersionStatus};
-use crate::{prefs, render, template};
+use crate::{render, template};
 
 use super::app_state::AppState;
 use super::response::{api_error_response, javascript_response};
@@ -44,6 +44,9 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
     let mut seed = serde_json::to_value(&snapshot)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
     seed["voiceNotesEnabled"] = serde_json::json!(app_state.voice_notes_enabled());
+    if app_state.is_shared() {
+        seed["sharedSession"] = serde_json::json!(true);
+    }
     let initial_state_json = serde_json::to_string(&seed)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
     let source = app_state.current_source()?;
@@ -76,7 +79,7 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
         None
     } else {
         Some(
-            serde_json::to_string(&prefs::load(&app_state.prefs_path))
+            serde_json::to_string(&app_state.current_prefs())
                 .map_err(|error| format!("failed to serialize preferences: {error}"))?,
         )
     };
