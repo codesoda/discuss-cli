@@ -1,0 +1,19 @@
+[package]
+name = "discuss-relay-protocol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Wire protocol between the discuss CLI and a discuss relay."
+repository = "https://github.com/codesoda/discuss-cli"
+license = "MIT"
+publish = false
+
+[features]
+# Derives TypeScript bindings. Off by default so the discuss binary never
+# builds ts-rs; a relay turns it on to generate its bindings.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0"
+ts-rs = { version = "12", optional = true }

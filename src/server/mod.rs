@@ -82,6 +82,9 @@ use threads::{
 const JAVASCRIPT_CONTENT_TYPE: &str = "application/javascript";
 const ASSET_CACHE_CONTROL: &str = "public, max-age=86400";
 const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
+/// How often the server pings a review page's socket. A page that answers no
+/// ping for two intervals is treated as gone.
+const PAGE_SOCKET_PING_INTERVAL: Duration = Duration::from_secs(20);
 const MAX_IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const MIN_IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -380,14 +383,15 @@ async fn reject_cross_origin_mutations(request: Request<Body>, next: Next) -> Re
     }
 
     if !request_origin_allowed(request.headers()) {
-        return api_error_response(
-            StatusCode::FORBIDDEN,
-            "cross_origin_request",
-            "browser mutations must originate from the Discuss UI origin",
-        );
+        return cross_origin_error("browser mutations must originate from the Discuss UI origin");
     }
 
     next.run(request).await
+}
+
+/// The one rejection every `request_origin_allowed` failure answers with.
+pub(super) fn cross_origin_error(message: &'static str) -> Response {
+    api_error_response(StatusCode::FORBIDDEN, "cross_origin_request", message)
 }
 
 /// Whether a request comes from the Discuss UI's own origin. A browser

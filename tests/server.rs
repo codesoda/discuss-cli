@@ -336,6 +336,55 @@ async fn closed_page_event_stream_emits_one_idle_prompt() {
 }
 
 #[tokio::test]
+async fn silent_page_socket_stops_counting_as_an_open_page() {
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app_state = idle_test_app_state(Arc::new(EventBus::new(16)), stdout.clone())
+        .with_page_ping_interval(Duration::from_millis(100));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+
+    wait_for_server(addr).await;
+
+    // The connection stays open, but nothing reads it, so no ping is ever
+    // answered. This is what a sleeping laptop looks like to the server.
+    let silent_page = open_page_socket(addr).await;
+
+    let events = wait_for_stdout_events(&stdout, 1, Duration::from_secs(4)).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], EventKind::PromptSuggestDone.to_string());
+
+    drop(silent_page);
+    stop_server(shutdown_tx, server).await;
+}
+
+#[tokio::test]
+async fn page_socket_that_answers_pings_keeps_counting_as_an_open_page() {
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app_state = idle_test_app_state(Arc::new(EventBus::new(16)), stdout.clone())
+        .with_page_ping_interval(Duration::from_millis(100));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+
+    wait_for_server(addr).await;
+
+    // Reading the socket makes the client answer each ping, as a browser does.
+    let mut page = open_page_socket(addr).await;
+    let reader = tokio::spawn(async move { while page.next().await.is_some() {} });
+
+    sleep(Duration::from_secs(3)).await;
+    assert!(stdout_string(&stdout).is_empty());
+
+    reader.abort();
+    stop_server(shutdown_tx, server).await;
+}
+
+#[tokio::test]
 async fn agent_event_stream_does_not_count_as_open_page() {
     let addr = free_loopback_addr();
     let stdout = Arc::new(Mutex::new(Vec::new()));
