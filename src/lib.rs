@@ -28,6 +28,7 @@ pub mod pr;
 pub mod prefs;
 pub mod proposal_diff;
 pub mod proxy;
+pub mod relay;
 pub mod render;
 pub mod server;
 pub mod sse;
@@ -75,6 +76,8 @@ where
         no_open,
         no_save,
         history_dir,
+        share,
+        no_share,
         verdict_options,
         verdict_prompt,
         files,
@@ -105,6 +108,11 @@ where
         auto_open: no_open.then_some(false),
         history_dir,
         no_save: no_save.then_some(true),
+        share: if no_share {
+            Some(false)
+        } else {
+            share.then_some(true)
+        },
         ..ConfigOverrides::default()
     })?;
     init_tracing(&config)?;
@@ -133,6 +141,7 @@ where
             run_review_session(files, Some(diff_args), verdict_config, &config, shutdown).await
         }
         Some(cli::Commands::Pr(pr_args)) => {
+            refuse_sharing(&config, "a pull request review")?;
             let identity = pr::GithubPrUrl::parse(&pr_args.url)?;
             Box::pin(run_pr_session(identity, pr_args.unified, &config, shutdown)).await
         }
@@ -144,10 +153,12 @@ where
                         .to_string(),
                 });
             }
+            refuse_sharing(&config, "the demo")?;
             run_demo_session(verdict_config, &config, shutdown).await
         }
         None => {
             if let Some(upstream) = live_url_argument(&files)? {
+                refuse_sharing(&config, "a live website review")?;
                 let upstream_url = files[0].to_string_lossy().into_owned();
                 run_live_session(upstream, upstream_url, verdict_config, &config, shutdown).await
             } else {
@@ -654,16 +665,50 @@ where
 
     let port = config.port.unwrap_or(0);
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let auto_open = config.auto_open;
+
+    // Register before binding: a relay that cannot be reached fails the run
+    // before any URL is announced.
+    let relay_session = if !config.share {
+        None
+    } else if mode == "html" || source.files.iter().any(|file| file.kind == FileKind::Html) {
+        refuse_sharing(config, "an HTML prototype review")?;
+        None
+    } else {
+        Some(relay::register(&config.relay_url).await?)
+    };
+    let shared = relay_session.is_some();
+    // Nobody is at this machine to see a browser open.
+    let auto_open = config.auto_open && !shared;
 
     let mut app_state = AppState::for_process()
         .with_source(source)
         .with_file_bytes(file_bytes)
         .with_verdict_config(verdict_config)
-        .with_hold_agent_edits(true)
-        .with_transcription_command(config.transcription_command.clone())
+        // A remote browser cannot accept held edits or record voice notes,
+        // because both act on this machine, so a shared session has neither.
+        .with_hold_agent_edits(!shared)
+        .with_transcription_command(if shared {
+            None
+        } else {
+            config.transcription_command.clone()
+        })
         .with_no_save(config.no_save)
         .with_idle_timeout_secs(config.idle_timeout_secs);
+    let ready_details = match relay_session {
+        Some(session) => {
+            let details = SessionReadyDetails::Shared(SharedStartup {
+                public_url: session.public_url.clone(),
+                relay_url: config.relay_url.clone(),
+                enabled_by: config
+                    .share_source
+                    .map(config::ShareSource::describe)
+                    .unwrap_or("share"),
+            });
+            app_state = app_state.with_relay(session);
+            details
+        }
+        None => SessionReadyDetails::Standard,
+    };
     if let Some(source_path) = primary_source_path {
         app_state = app_state.with_source_path(source_path);
     }
@@ -683,10 +728,41 @@ where
             files_count,
             git_args,
             auto_open,
-            SessionReadyDetails::Standard,
+            ready_details,
         ),
     )
     .await
+}
+
+/// Handles a session kind that cannot be shared. Asking for it on the command
+/// line is an error; a config file or environment that turns sharing on for
+/// everything only gets a warning, and the review runs on this machine.
+fn refuse_sharing(config: &Config, what: &str) -> Result<()> {
+    if !config.share {
+        return Ok(());
+    }
+    if config.share_source == Some(config::ShareSource::Cli) {
+        return Err(DiscussError::ConfigError {
+            message: format!(
+                "--share cannot be used with {what} - only Markdown, diff and image reviews can be shared"
+            ),
+        });
+    }
+    let enabled_by = config
+        .share_source
+        .map(config::ShareSource::describe)
+        .unwrap_or("share");
+    eprintln!(
+        "warning: sharing is on ({enabled_by}) but {what} cannot be shared; this review runs on this machine only"
+    );
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct SharedStartup {
+    public_url: String,
+    relay_url: String,
+    enabled_by: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -697,6 +773,7 @@ struct LiveStartup {
 
 enum SessionReadyDetails {
     Standard,
+    Shared(SharedStartup),
     Live(LiveStartup),
     Demo(serde_json::Value),
 }
@@ -854,8 +931,13 @@ fn session_ready_callback(
         if !git_args.is_empty() {
             payload["git_args"] = serde_json::json!(git_args);
         }
+        let mut shared = None;
         match details {
             SessionReadyDetails::Standard => {}
+            SessionReadyDetails::Shared(startup) => {
+                payload["publicUrl"] = serde_json::json!(startup.public_url);
+                shared = Some(startup);
+            }
             SessionReadyDetails::Live(live) => {
                 payload["upstreamUrl"] = serde_json::json!(live.upstream_url);
                 payload["proxyUrl"] = serde_json::json!(live.proxy_url);
@@ -887,6 +969,12 @@ fn session_ready_callback(
                 %url,
                 error = %error,
                 "failed to write listening URL to stderr"
+            );
+        }
+        if let Some(shared) = shared {
+            eprintln!(
+                "shared review: {} - anyone with this link can take part; the session passes through {} ({})",
+                shared.public_url, shared.relay_url, shared.enabled_by
             );
         }
     }

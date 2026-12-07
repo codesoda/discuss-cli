@@ -46,6 +46,20 @@ pub struct Args {
 
     #[arg(
         long,
+        overrides_with = "no_share",
+        help = "Share this session through the relay so another device can open it"
+    )]
+    pub share: bool,
+
+    #[arg(
+        long,
+        overrides_with = "share",
+        help = "Keep this session on this machine, even when the config turns sharing on"
+    )]
+    pub no_share: bool,
+
+    #[arg(
+        long,
         value_name = "SPEC",
         help = "Configure review-finish verdict options. Must appear before the diff subcommand; quote '|' in shells."
     )]

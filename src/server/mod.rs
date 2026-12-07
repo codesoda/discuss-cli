@@ -17,6 +17,7 @@ mod pages;
 mod pr;
 mod prefs;
 mod proposals;
+mod relay;
 mod response;
 mod source;
 mod threads;
@@ -151,6 +152,13 @@ where
     spawn_idle_timer(app_state.clone());
 
     let router = build_router(app_state.clone());
+    let relay_bridge = app_state.relay().cloned().map(|session| {
+        tokio::spawn(relay::run_bridge(
+            session,
+            router.clone(),
+            app_state.clone(),
+        ))
+    });
     let shutdown_signal = app_state.shutdown.clone();
     let mut internal_shutdown = shutdown_signal.subscribe();
 
@@ -167,6 +175,11 @@ where
             addr: listening_addr,
             source,
         });
+    if let Some(bridge) = relay_bridge {
+        // The bridge tells the relay the session is over. Give it a moment,
+        // but never let a slow relay hold the process open.
+        let _ = tokio::time::timeout(relay::BRIDGE_SHUTDOWN_GRACE, bridge).await;
+    }
     app_state.flush_source_writes().await;
     result
 }

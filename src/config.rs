@@ -11,6 +11,29 @@ use crate::{DiscussError, Result};
 
 const DEFAULT_AUTO_OPEN: bool = true;
 const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_RELAY_URL: &str = "https://dis.run";
+
+/// The config layer that turned sharing on. It decides how strictly an
+/// unshareable session is treated, and it is named in the notice a shared
+/// session prints.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShareSource {
+    UserConfig,
+    ProjectConfig,
+    Env,
+    Cli,
+}
+
+impl ShareSource {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::UserConfig => "share = true in ~/.discuss/discuss.config.toml",
+            Self::ProjectConfig => "share = true in ./discuss.config.toml",
+            Self::Env => "DISCUSS_SHARE",
+            Self::Cli => "--share",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -25,6 +48,13 @@ pub struct Config {
     pub max_diff_bytes: Option<usize>,
     /// Executable and arguments; `{filepath}` is substituted without a shell.
     pub transcription_command: Option<Vec<String>>,
+    /// Publish the session through the relay so another device can open it.
+    pub share: bool,
+    /// Base URL of the relay that shared sessions go through.
+    pub relay_url: String,
+    /// Which layer set `share`. `None` while it still has its default.
+    #[serde(skip)]
+    pub share_source: Option<ShareSource>,
 }
 
 impl Config {
@@ -60,17 +90,19 @@ impl Config {
     {
         let mut config = Config::default();
 
-        for path in [user_config_path, project_config_path]
-            .into_iter()
-            .flatten()
-        {
+        for (path, source) in [
+            (user_config_path, ShareSource::UserConfig),
+            (project_config_path, ShareSource::ProjectConfig),
+        ] {
+            let Some(path) = path else { continue };
             if let Some(layer) = read_config_layer(path)? {
-                layer.apply_to(&mut config);
+                layer.apply_to(&mut config, source);
             }
         }
 
-        ConfigLayer::from_env(env_vars)?.apply_to(&mut config);
+        ConfigLayer::from_env(env_vars)?.apply_to(&mut config, ShareSource::Env);
         cli_overrides.apply_to(&mut config);
+        validate_relay_url(&config.relay_url)?;
 
         Ok(config)
     }
@@ -87,6 +119,9 @@ impl Default for Config {
             log_level: None,
             max_diff_bytes: None,
             transcription_command: None,
+            share: false,
+            relay_url: DEFAULT_RELAY_URL.to_string(),
+            share_source: None,
         }
     }
 }
@@ -100,10 +135,16 @@ pub struct ConfigOverrides {
     pub no_save: Option<bool>,
     pub log_level: Option<String>,
     pub max_diff_bytes: Option<usize>,
+    pub share: Option<bool>,
 }
 
 impl ConfigOverrides {
     fn apply_to(self, config: &mut Config) {
+        if let Some(share) = self.share {
+            config.share = share;
+            config.share_source = Some(ShareSource::Cli);
+        }
+
         if let Some(port) = self.port {
             config.port = Some(port);
         }
@@ -146,6 +187,8 @@ struct ConfigLayer {
     log_level: Option<String>,
     max_diff_bytes: Option<usize>,
     transcription_command: Option<Vec<String>>,
+    share: Option<bool>,
+    relay_url: Option<String>,
 }
 
 impl ConfigLayer {
@@ -172,6 +215,8 @@ impl ConfigLayer {
                 "DISCUSS_MAX_DIFF_BYTES" => {
                     layer.max_diff_bytes = Some(parse_env_var(&name, &value)?);
                 }
+                "DISCUSS_SHARE" => layer.share = Some(parse_env_var(&name, &value)?),
+                "DISCUSS_RELAY_URL" => layer.relay_url = Some(value),
                 _ => {}
             }
         }
@@ -179,7 +224,14 @@ impl ConfigLayer {
         Ok(layer)
     }
 
-    fn apply_to(self, config: &mut Config) {
+    fn apply_to(self, config: &mut Config, source: ShareSource) {
+        if let Some(share) = self.share {
+            config.share = share;
+            config.share_source = Some(source);
+        }
+        if let Some(relay_url) = self.relay_url {
+            config.relay_url = relay_url;
+        }
         if let Some(command) = self.transcription_command {
             config.transcription_command = Some(command);
         }
@@ -224,6 +276,38 @@ fn read_config_layer(path: &Path) -> Result<Option<ConfigLayer>> {
             message: format!("could not read config file: {error}"),
         }),
     }
+}
+
+/// The relay URL is a bare origin. Plain HTTP is accepted only for a relay on
+/// this machine, so a shared session never crosses a network unencrypted.
+fn validate_relay_url(relay_url: &str) -> Result<()> {
+    let invalid = |reason: &str| DiscussError::ConfigError {
+        message: format!(
+            "invalid relay_url {relay_url:?}: {reason} - use a base URL such as {DEFAULT_RELAY_URL}"
+        ),
+    };
+    let url = url::Url::parse(relay_url).map_err(|error| invalid(&error.to_string()))?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    match url.scheme() {
+        "https" => {}
+        "http" if local => {}
+        "http" => {
+            return Err(invalid(
+                "plain http is only allowed for a relay on this machine",
+            ));
+        }
+        _ => return Err(invalid("the scheme must be https")),
+    }
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid("it must not have a path, query or credentials"));
+    }
+    Ok(())
 }
 
 fn deserialize_nonzero_port<'de, D>(deserializer: D) -> std::result::Result<Option<u16>, D::Error>
@@ -322,6 +406,9 @@ mod tests {
                 log_level: None,
                 max_diff_bytes: None,
                 transcription_command: None,
+                share: false,
+                relay_url: "https://dis.run".to_string(),
+                share_source: None,
             }
         );
     }
@@ -530,6 +617,7 @@ log_level = "warn"
                 no_save: Some(false),
                 log_level: Some("trace".to_string()),
                 max_diff_bytes: None,
+                share: None,
             },
             None,
             None,
@@ -648,5 +736,128 @@ log_level = "warn"
             }
             other => panic!("expected config parse error, got {other:?}"),
         }
+    }
+
+    fn resolve_share(
+        user: Option<&str>,
+        project: Option<&str>,
+        env: &[(&str, &str)],
+        cli: Option<bool>,
+    ) -> Result<Config> {
+        let temp_dir = tempdir().expect("tempdir should be created");
+        let write = |name: &str, contents: Option<&str>| {
+            let path = temp_dir.path().join(name);
+            if let Some(contents) = contents {
+                fs::write(&path, contents).expect("config should be written");
+            }
+            path
+        };
+        let user_path = write("user.toml", user);
+        let project_path = write("project.toml", project);
+        Config::resolve_with_sources(
+            ConfigOverrides {
+                share: cli,
+                ..ConfigOverrides::default()
+            },
+            Some(&user_path),
+            Some(&project_path),
+            env.iter()
+                .map(|(name, value)| (name.to_string(), value.to_string())),
+        )
+    }
+
+    #[test]
+    fn sharing_is_off_by_default_and_points_at_the_public_relay() {
+        let config = resolve_share(None, None, &[], None).expect("defaults resolve");
+        assert!(!config.share);
+        assert_eq!(config.share_source, None);
+        assert_eq!(config.relay_url, "https://dis.run");
+    }
+
+    #[test]
+    fn share_layers_record_which_one_turned_it_on() {
+        let user = resolve_share(Some("share = true\n"), None, &[], None).expect("user");
+        assert!(user.share);
+        assert_eq!(user.share_source, Some(ShareSource::UserConfig));
+
+        let project = resolve_share(None, Some("share = true\n"), &[], None).expect("project");
+        assert!(project.share);
+        assert_eq!(project.share_source, Some(ShareSource::ProjectConfig));
+
+        // A project can turn off what the user config turned on.
+        let off = resolve_share(Some("share = true\n"), Some("share = false\n"), &[], None)
+            .expect("project overrides user");
+        assert!(!off.share);
+
+        let env = resolve_share(
+            Some("share = false\n"),
+            None,
+            &[("DISCUSS_SHARE", "true")],
+            None,
+        )
+        .expect("env");
+        assert!(env.share);
+        assert_eq!(env.share_source, Some(ShareSource::Env));
+
+        let cli =
+            resolve_share(None, None, &[("DISCUSS_SHARE", "false")], Some(true)).expect("cli");
+        assert!(cli.share);
+        assert_eq!(cli.share_source, Some(ShareSource::Cli));
+
+        let no_share = resolve_share(
+            Some("share = true\n"),
+            Some("share = true\n"),
+            &[("DISCUSS_SHARE", "true")],
+            Some(false),
+        )
+        .expect("--no-share");
+        assert!(!no_share.share);
+    }
+
+    #[test]
+    fn relay_url_layers_and_is_validated() {
+        let config = resolve_share(
+            Some("relay_url = \"https://relay.example\"\n"),
+            None,
+            &[],
+            None,
+        )
+        .expect("user relay_url");
+        assert_eq!(config.relay_url, "https://relay.example");
+
+        let config = resolve_share(
+            Some("relay_url = \"https://relay.example\"\n"),
+            None,
+            &[("DISCUSS_RELAY_URL", "http://localhost:8787")],
+            None,
+        )
+        .expect("env relay_url");
+        assert_eq!(config.relay_url, "http://localhost:8787");
+
+        for bad in [
+            "http://relay.example",
+            "ws://dis.run",
+            "https://dis.run/v1",
+            "https://dis.run?x=1",
+            "https://user@dis.run",
+            "not a url",
+        ] {
+            let error = resolve_share(None, None, &[("DISCUSS_RELAY_URL", bad)], None)
+                .expect_err("invalid relay_url should fail");
+            assert!(
+                matches!(&error, DiscussError::ConfigError { message } if message.contains("invalid relay_url")),
+                "{bad}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_share_value_returns_config_parse_error() {
+        let error = resolve_share(None, None, &[("DISCUSS_SHARE", "yes")], None)
+            .expect_err("invalid share value should fail");
+        assert!(
+            matches!(error, DiscussError::ConfigParseError { .. }),
+            "{error:?}"
+        );
     }
 }
