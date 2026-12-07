@@ -1,10 +1,11 @@
-//! Page rendering plus the read-only state, heartbeat, SSE, and asset routes.
+//! Page rendering plus the read-only state, event stream, and asset routes.
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, RawQuery, State as AxumState};
-use axum::http::StatusCode;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State as AxumState};
 use axum::http::header;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -12,13 +13,16 @@ use std::sync::OnceLock;
 use tokio::sync::broadcast;
 
 use crate::assets;
+use crate::sse::BroadcastEvent;
 use crate::state::{File, FileId, FileKind};
 use crate::update::{self, VersionStatus};
-use crate::{prefs, render, template};
+use crate::{render, template};
 
 use super::app_state::AppState;
-use super::response::{OkResponse, api_error_response, javascript_response};
-use super::{ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL};
+use super::response::{api_error_response, javascript_response};
+use super::{
+    ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL, cross_origin_error, request_origin_allowed,
+};
 
 pub(super) async fn get_root(AxumState(app_state): AxumState<AppState>) -> Response {
     match render_root_page(&app_state) {
@@ -40,6 +44,9 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
     let mut seed = serde_json::to_value(&snapshot)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
     seed["voiceNotesEnabled"] = serde_json::json!(app_state.voice_notes_enabled());
+    if app_state.is_shared() {
+        seed["sharedSession"] = serde_json::json!(true);
+    }
     let initial_state_json = serde_json::to_string(&seed)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
     let source = app_state.current_source()?;
@@ -72,7 +79,7 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
         None
     } else {
         Some(
-            serde_json::to_string(&prefs::load(&app_state.prefs_path))
+            serde_json::to_string(&app_state.current_prefs())
                 .map_err(|error| format!("failed to serialize preferences: {error}"))?,
         )
     };
@@ -216,48 +223,34 @@ pub(super) async fn get_api_version(AxumState(app_state): AxumState<AppState>) -
     Json(status).into_response()
 }
 
-pub(super) async fn post_api_heartbeat(AxumState(app_state): AxumState<AppState>) -> Response {
-    match app_state.record_heartbeat() {
-        Ok(_) => Json(OkResponse { ok: true }).into_response(),
-        Err(message) => {
-            api_error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
-        }
-    }
-}
-
-/// Tells the page to re-read `/api/state`. A poisoned lock still holds a
-/// valid revision, so read it rather than panic inside the stream.
-fn stream_sync_event(app_state: &AppState) -> SseEvent {
+/// The revision the page compares against to decide whether to re-read
+/// `/api/state`. A poisoned lock still holds a valid revision, so read it
+/// rather than panic inside the stream.
+fn stream_sync_message(app_state: &AppState) -> Message {
     let revision = app_state
         .state
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .review_revision();
-    SseEvent::default()
-        .event("stream.sync")
-        .data(serde_json::json!({ "reviewRevision": revision }).to_string())
+    event_message(
+        "stream.sync",
+        &serde_json::json!({ "reviewRevision": revision }),
+    )
 }
 
-pub(super) async fn get_api_events(
-    AxumState(app_state): AxumState<AppState>,
-    RawQuery(query): RawQuery,
-) -> impl IntoResponse {
-    let is_page = query
-        .as_deref()
-        .is_some_and(|query| query.split('&').any(|pair| pair == "client=page"));
-    let mut events = if is_page {
-        app_state.bus.subscribe_page()
-    } else {
-        app_state.bus.subscribe()
-    };
+fn event_message(kind: &str, payload: &serde_json::Value) -> Message {
+    Message::Text(
+        serde_json::json!({ "kind": kind, "payload": payload })
+            .to_string()
+            .into(),
+    )
+}
+
+/// Agent-facing SSE stream. The review page uses `GET /api/ws`.
+pub(super) async fn get_api_events(AxumState(app_state): AxumState<AppState>) -> impl IntoResponse {
+    let mut events = app_state.bus.subscribe();
     let mut shutdown = app_state.subscribe_shutdown();
-    // Only the review page counts as open. Agents can read this stream too.
-    let open_page = is_page.then(|| app_state.activity.open_page());
     let stream = async_stream::stream! {
-        let _open_page = open_page;
-        if is_page {
-            yield Ok::<_, std::convert::Infallible>(stream_sync_event(&app_state));
-        }
         loop {
             tokio::select! {
                 biased;
@@ -277,12 +270,7 @@ pub(super) async fn get_api_events(
                                 SseEvent::default().event(event.kind).data(payload),
                             );
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => {
-                            // The page re-reads state; agent streams keep skipping.
-                            if is_page {
-                                yield Ok::<_, std::convert::Infallible>(stream_sync_event(&app_state));
-                            }
-                        },
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => break,
                     }
                 }
@@ -295,6 +283,108 @@ pub(super) async fn get_api_events(
             .interval(SSE_HEARTBEAT_INTERVAL)
             .text("keep-alive"),
     )
+}
+
+/// Review page event socket. Each event is one text message
+/// `{"kind": ..., "payload": ...}`. The socket counts as one open review
+/// page for as long as it lives, which holds off the idle prompt.
+pub(super) async fn get_api_ws(
+    AxumState(app_state): AxumState<AppState>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    // A WebSocket upgrade is a GET and browsers do not apply same-origin read
+    // rules to sockets, so without this check any web page could read review
+    // events from the loopback port.
+    if !request_origin_allowed(&headers) {
+        return cross_origin_error("the event socket must be opened from the Discuss UI origin");
+    }
+
+    // Subscribe before the handshake completes so no event published after
+    // the client sees the socket open is missed. The shutdown receiver is
+    // taken here for the same reason: a shutdown between this request and
+    // the socket task starting must still close the socket.
+    let events = app_state.bus.subscribe_page();
+    let shutdown = app_state.subscribe_shutdown();
+    upgrade.on_upgrade(move |socket| serve_page_socket(socket, app_state, events, shutdown))
+}
+
+/// How long one message may take to reach a page before the page is treated
+/// as gone. A dead peer with a full buffer must not hold the task, and with
+/// it the open-page count, for ever.
+const PAGE_SOCKET_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn send_to_page(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(
+        tokio::time::timeout(PAGE_SOCKET_SEND_TIMEOUT, socket.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
+async fn serve_page_socket(
+    mut socket: WebSocket,
+    app_state: AppState,
+    mut events: broadcast::Receiver<BroadcastEvent>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let _open_page = app_state.activity.open_page();
+
+    if !send_to_page(&mut socket, stream_sync_message(&app_state)).await {
+        return;
+    }
+
+    // A tab that vanishes without a close (laptop sleep, network drop) sends
+    // nothing, and with no event to send the server would never notice. So
+    // the server pings, and a page that has been silent for two intervals is
+    // gone. Browsers answer pings on their own.
+    let ping_interval = app_state.page_ping_interval();
+    let mut ping =
+        tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_heard = tokio::time::Instant::now();
+
+    // A shutdown that fired before this task started is already "seen" by
+    // the receiver, so `changed()` would never report it.
+    while !*shutdown.borrow() {
+        let message = tokio::select! {
+            biased;
+
+            changed = shutdown.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                continue;
+            }
+            event = events.recv() => {
+                match event {
+                    Ok(event) => event_message(&event.kind, &event.payload),
+                    // Events were dropped, so tell the page to re-read state.
+                    Err(broadcast::error::RecvError::Lagged(_)) => stream_sync_message(&app_state),
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    Some(Ok(_)) => {
+                        last_heard = tokio::time::Instant::now();
+                        continue;
+                    }
+                }
+            }
+            _ = ping.tick() => {
+                if last_heard.elapsed() > ping_interval * 2 {
+                    return;
+                }
+                Message::Ping(Vec::new().into())
+            }
+        };
+        if !send_to_page(&mut socket, message).await {
+            return;
+        }
+    }
+
+    let _ = send_to_page(&mut socket, Message::Close(None)).await;
 }
 
 pub(super) async fn get_mermaid_js() -> impl IntoResponse {

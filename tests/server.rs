@@ -16,11 +16,13 @@ use discuss::{
     AppState, BroadcastEvent, DiscussError, EventBus, EventEmitter, EventKind, Transcript,
     VerdictConfig, VerdictOption, VerdictStyle, bind_loopback_listeners, serve, serve_with_ready,
 };
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Barrier, oneshot};
 use tokio::time::{sleep, timeout};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 #[tokio::test]
 async fn get_root_renders_template_and_shutdown_completes() {
@@ -212,59 +214,6 @@ async fn get_api_state_returns_seeded_threads() {
         .expect("server shutdown should succeed");
 }
 
-#[tokio::test]
-async fn post_api_heartbeat_updates_timestamp_silently() {
-    let addr = free_loopback_addr();
-    let bus = Arc::new(EventBus::new(16));
-    let stdout = Arc::new(Mutex::new(Vec::new()));
-    let app_state = AppState::new(
-        State::new_shared(),
-        bus,
-        Arc::new(EventEmitter::boxed(SharedWriter(stdout.clone()))),
-    );
-    let before = app_state
-        .last_heartbeat_at()
-        .expect("heartbeat timestamp should be readable");
-    let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server = tokio::spawn(serve(addr, app_state.clone(), async move {
-        let _ = shutdown_rx.await;
-    }));
-
-    wait_for_server(addr).await;
-
-    let mut sse = open_get_path(addr, "/api/events").await;
-    let headers = read_until(&mut sse, "\r\n\r\n").await;
-    assert_sse_headers(&headers);
-
-    sleep(Duration::from_millis(2)).await;
-    let response = post_json_path(addr, "/api/heartbeat", "").await;
-    assert!(response.starts_with("HTTP/1.1 200"));
-    assert_json_headers(&response);
-    assert_eq!(response_json(&response), json!({ "ok": true }));
-    let first = app_state
-        .last_heartbeat_at()
-        .expect("heartbeat timestamp should be readable after POST");
-    assert!(first > before);
-
-    sleep(Duration::from_millis(2)).await;
-    let response = post_json_path(addr, "/api/heartbeat", "").await;
-    assert!(response.starts_with("HTTP/1.1 200"));
-    let second = app_state
-        .last_heartbeat_at()
-        .expect("heartbeat timestamp should be readable after second POST");
-    assert!(second > first);
-
-    assert!(stdout_string(&stdout).is_empty());
-    assert_no_sse_event(&mut sse).await;
-
-    shutdown_tx.send(()).expect("send shutdown signal");
-    timeout(Duration::from_secs(1), server)
-        .await
-        .expect("server exits within timeout")
-        .expect("server task should not panic")
-        .expect("server shutdown should succeed");
-}
-
 fn idle_test_app_state(bus: Arc<EventBus>, stdout: Arc<Mutex<Vec<u8>>>) -> AppState {
     AppState::new(
         State::new_shared(),
@@ -327,8 +276,8 @@ async fn idle_prompt_fires_again_after_new_activity() {
     wait_for_server(addr).await;
     wait_for_stdout_events(&stdout, 1, Duration::from_secs(3)).await;
 
-    let response = post_json_path(addr, "/api/heartbeat", "").await;
-    assert!(response.starts_with("HTTP/1.1 200"));
+    // Opening and closing a review page is activity.
+    drop(open_page_socket(addr).await);
 
     let events = wait_for_stdout_events(&stdout, 2, Duration::from_secs(3)).await;
     assert_eq!(events.len(), 2);
@@ -348,9 +297,7 @@ async fn open_page_event_stream_prevents_idle_prompt() {
 
     wait_for_server(addr).await;
 
-    let mut page = open_get_path(addr, "/api/events?client=page").await;
-    let headers = read_until(&mut page, "\r\n\r\n").await;
-    assert!(headers.starts_with("HTTP/1.1 200"));
+    let page = open_page_socket(addr).await;
 
     sleep(Duration::from_secs(3)).await;
     assert!(stdout_string(&stdout).is_empty());
@@ -372,21 +319,11 @@ async fn closed_page_event_stream_emits_one_idle_prompt() {
 
     wait_for_server(addr).await;
 
-    let mut page = open_get_path(addr, "/api/events?client=page").await;
-    let headers = read_until(&mut page, "\r\n\r\n").await;
-    assert!(headers.starts_with("HTTP/1.1 200"));
+    let page = open_page_socket(addr).await;
     sleep(Duration::from_millis(1500)).await;
     assert!(stdout_string(&stdout).is_empty());
 
     drop(page);
-    // The server sees the closed socket on its next write.
-    for _ in 0..3 {
-        bus.publish(BroadcastEvent {
-            kind: "thread.created".to_string(),
-            payload: json!({ "threadId": "u-1" }),
-        });
-        sleep(Duration::from_millis(100)).await;
-    }
 
     let events = wait_for_stdout_events(&stdout, 1, Duration::from_secs(4)).await;
     assert_eq!(events.len(), 1);
@@ -395,6 +332,55 @@ async fn closed_page_event_stream_emits_one_idle_prompt() {
     sleep(Duration::from_millis(2500)).await;
     assert_eq!(stdout_events(&stdout).len(), 1);
 
+    stop_server(shutdown_tx, server).await;
+}
+
+#[tokio::test]
+async fn silent_page_socket_stops_counting_as_an_open_page() {
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app_state = idle_test_app_state(Arc::new(EventBus::new(16)), stdout.clone())
+        .with_page_ping_interval(Duration::from_millis(100));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+
+    wait_for_server(addr).await;
+
+    // The connection stays open, but nothing reads it, so no ping is ever
+    // answered. This is what a sleeping laptop looks like to the server.
+    let silent_page = open_page_socket(addr).await;
+
+    let events = wait_for_stdout_events(&stdout, 1, Duration::from_secs(4)).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], EventKind::PromptSuggestDone.to_string());
+
+    drop(silent_page);
+    stop_server(shutdown_tx, server).await;
+}
+
+#[tokio::test]
+async fn page_socket_that_answers_pings_keeps_counting_as_an_open_page() {
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let app_state = idle_test_app_state(Arc::new(EventBus::new(16)), stdout.clone())
+        .with_page_ping_interval(Duration::from_millis(100));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+
+    wait_for_server(addr).await;
+
+    // Reading the socket makes the client answer each ping, as a browser does.
+    let mut page = open_page_socket(addr).await;
+    let reader = tokio::spawn(async move { while page.next().await.is_some() {} });
+
+    sleep(Duration::from_secs(3)).await;
+    assert!(stdout_string(&stdout).is_empty());
+
+    reader.abort();
     stop_server(shutdown_tx, server).await;
 }
 
@@ -423,15 +409,10 @@ async fn agent_event_stream_does_not_count_as_open_page() {
 }
 
 #[tokio::test]
-async fn heartbeat_prevents_idle_prompt_suggest_done_event() {
+async fn page_socket_streams_events_and_closes_on_shutdown() {
     let addr = free_loopback_addr();
-    let stdout = Arc::new(Mutex::new(Vec::new()));
-    let app_state = AppState::new(
-        State::new_shared(),
-        Arc::new(EventBus::new(16)),
-        Arc::new(EventEmitter::boxed(SharedWriter(stdout.clone()))),
-    )
-    .with_idle_timeout_secs(1);
+    let app_state = AppState::for_process();
+    let bus = app_state.bus.clone();
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(serve(addr, app_state, async move {
         let _ = shutdown_rx.await;
@@ -439,24 +420,69 @@ async fn heartbeat_prevents_idle_prompt_suggest_done_event() {
 
     wait_for_server(addr).await;
 
-    let heartbeat = tokio::spawn(async move {
-        loop {
-            let response = post_json_path(addr, "/api/heartbeat", "").await;
-            assert!(response.starts_with("HTTP/1.1 200"));
-            sleep(Duration::from_millis(500)).await;
-        }
+    let mut page = open_page_socket(addr).await;
+    assert_eq!(next_page_event(&mut page).await["kind"], "stream.sync");
+    bus.publish(BroadcastEvent {
+        kind: "source.updated".to_string(),
+        payload: json!({ "fileId": "f-1" }),
     });
-
-    sleep(Duration::from_secs(3)).await;
-    heartbeat.abort();
-    assert!(stdout_string(&stdout).is_empty());
+    assert_eq!(
+        next_page_event(&mut page).await,
+        json!({ "kind": "source.updated", "payload": { "fileId": "f-1" } })
+    );
 
     shutdown_tx.send(()).expect("send shutdown signal");
+    let closed = timeout(Duration::from_secs(1), page.next())
+        .await
+        .expect("socket closes when the server shuts down");
+    assert!(
+        matches!(closed, None | Some(Ok(WsMessage::Close(_))) | Some(Err(_))),
+        "unexpected message at shutdown: {closed:?}"
+    );
     timeout(Duration::from_secs(1), server)
         .await
         .expect("server exits within timeout")
         .expect("server task should not panic")
         .expect("server shutdown should succeed");
+}
+
+#[tokio::test]
+async fn page_socket_rejects_other_origins_but_allows_the_ui_and_originless_clients() {
+    let addr = free_loopback_addr();
+    let app_state = AppState::for_process().with_idle_timeout_secs(0);
+    let server = tokio::spawn(serve(addr, app_state, std::future::pending()));
+    wait_for_server(addr).await;
+    let host = addr.to_string();
+
+    let cross_origin =
+        page_socket_handshake(addr, &host, &[("Origin", "https://attacker.example")]).await;
+    assert!(cross_origin.starts_with("HTTP/1.1 403"), "{cross_origin}");
+
+    let rebound = page_socket_handshake(
+        addr,
+        "attacker.example",
+        &[("Origin", "http://attacker.example")],
+    )
+    .await;
+    assert!(
+        rebound.starts_with("HTTP/1.1 403"),
+        "forged matching Host/Origin must not open the page socket: {rebound}"
+    );
+
+    let originless_browser =
+        page_socket_handshake(addr, &host, &[("Sec-Fetch-Site", "cross-site")]).await;
+    assert!(
+        originless_browser.starts_with("HTTP/1.1 403"),
+        "{originless_browser}"
+    );
+
+    let origin = format!("http://{addr}");
+    let same_origin = page_socket_handshake(addr, &host, &[("Origin", &origin)]).await;
+    assert!(same_origin.starts_with("HTTP/1.1 101"), "{same_origin}");
+
+    drop(open_page_socket(addr).await);
+
+    server.abort();
 }
 
 #[tokio::test]
@@ -539,11 +565,11 @@ async fn page_review_stream_revisions_match_committed_snapshots_and_agent_stream
     }));
     wait_for_server(addr).await;
 
-    let mut page = open_get_path(addr, "/api/events?client=page").await;
-    assert_sse_headers(&read_sse_headers(&mut page).await);
-    let initial = read_sse_frame(&mut page).await;
-    assert!(initial.contains("event: stream.sync"), "{initial}");
-    assert_eq!(sse_data_json(&initial), json!({"reviewRevision": 0}));
+    let mut page = open_page_socket(addr).await;
+    assert_eq!(
+        next_page_event(&mut page).await,
+        json!({"kind": "stream.sync", "payload": {"reviewRevision": 0}})
+    );
     let mut agent = open_get_path(addr, "/api/events").await;
     assert_sse_headers(&read_sse_headers(&mut agent).await);
     assert_eq!(
@@ -632,12 +658,9 @@ async fn page_review_stream_revisions_match_committed_snapshots_and_agent_stream
             "snapshot must capture its revision with committed review data"
         );
 
-        let page_event = read_sse_frame(&mut page).await;
-        assert!(
-            page_event.contains(&format!("event: {kind}")),
-            "{page_event}"
-        );
-        let page_payload = sse_data_json(&page_event);
+        let page_event = next_page_event(&mut page).await;
+        assert_eq!(page_event["kind"], kind, "{page_event}");
+        let page_payload = page_event["payload"].clone();
         assert_eq!(page_payload["reviewRevision"], revision, "{page_event}");
         let agent_event = read_sse_frame(&mut agent).await;
         assert!(
@@ -668,9 +691,9 @@ async fn page_review_stream_revisions_match_committed_snapshots_and_agent_stream
     .await;
     assert!(created.starts_with("HTTP/1.1 200"));
     for (revision, kind) in [(11, "thread.created"), (12, "take.added")] {
-        let event = read_sse_frame(&mut page).await;
-        assert!(event.contains(&format!("event: {kind}")), "{event}");
-        assert_eq!(sse_data_json(&event)["reviewRevision"], revision);
+        let event = next_page_event(&mut page).await;
+        assert_eq!(event["kind"], kind, "{event}");
+        assert_eq!(event["payload"]["reviewRevision"], revision);
         let agent_event = read_sse_frame(&mut agent).await;
         assert!(
             agent_event.contains(&format!("event: {kind}")),
@@ -718,14 +741,13 @@ async fn page_stream_reports_forced_broadcast_lag_with_authoritative_revision() 
         let _ = shutdown_rx.await;
     }));
     wait_for_server(addr).await;
-    let mut page = open_get_path(addr, "/api/events?client=page").await;
-    assert_sse_headers(&read_sse_headers(&mut page).await);
+    let mut page = open_page_socket(addr).await;
     assert_eq!(
-        sse_data_json(&read_sse_frame(&mut page).await)["reviewRevision"],
+        next_page_event(&mut page).await["payload"]["reviewRevision"],
         0
     );
 
-    // No await between commits: the single-threaded SSE receiver cannot drain capacity two.
+    // No await between commits: the single-threaded page socket cannot drain capacity two.
     for index in 0..5 {
         let mut guard = state.write().expect("state lock");
         guard.add_thread(thread(&format!("u-lag-{index}"), index + 1));
@@ -740,16 +762,16 @@ async fn page_stream_reports_forced_broadcast_lag_with_authoritative_revision() 
     let snapshot = response_json(&get_path(addr, "/api/state").await);
     assert_eq!(snapshot["reviewRevision"], 5);
     assert_eq!(snapshot["threads"].as_array().expect("threads").len(), 5);
-    let sync = read_sse_frame(&mut page).await;
-    assert!(sync.contains("event: stream.sync"), "{sync}");
+    let sync = next_page_event(&mut page).await;
+    assert_eq!(sync["kind"], "stream.sync", "{sync}");
     assert_eq!(
-        sse_data_json(&sync)["reviewRevision"],
+        sync["payload"]["reviewRevision"],
         snapshot["reviewRevision"]
     );
     for revision in [4, 5] {
-        let retained = read_sse_frame(&mut page).await;
-        assert!(retained.contains("event: thread.created"), "{retained}");
-        assert_eq!(sse_data_json(&retained)["reviewRevision"], revision);
+        let retained = next_page_event(&mut page).await;
+        assert_eq!(retained["kind"], "thread.created", "{retained}");
+        assert_eq!(retained["payload"]["reviewRevision"], revision);
     }
 
     shutdown_tx.send(()).expect("send shutdown signal");
@@ -780,10 +802,9 @@ async fn concurrent_resolution_and_draft_events_follow_commit_order() {
         let _ = shutdown_rx.await;
     }));
     wait_for_server(addr).await;
-    let mut page = open_get_path(addr, "/api/events?client=page").await;
-    assert_sse_headers(&read_sse_headers(&mut page).await);
+    let mut page = open_page_socket(addr).await;
     assert_eq!(
-        sse_data_json(&read_sse_frame(&mut page).await)["reviewRevision"],
+        next_page_event(&mut page).await["payload"]["reviewRevision"],
         1
     );
 
@@ -827,22 +848,20 @@ async fn concurrent_resolution_and_draft_events_follow_commit_order() {
     let mut resolved = false;
     let mut draft_text = None;
     for revision in 2..=5 {
-        let event = read_sse_frame(&mut page).await;
-        let payload = sse_data_json(&event);
+        let event = next_page_event(&mut page).await;
+        let payload = &event["payload"];
         assert_eq!(
             payload["reviewRevision"], revision,
             "publication must follow commits: {event}"
         );
-        if event.contains("event: thread.resolved") {
-            resolved = true;
-        } else if event.contains("event: thread.unresolved") {
-            resolved = false;
-        } else if event.contains("event: draft.updated") {
-            draft_text = Some(payload["text"].as_str().expect("draft text").to_string());
-        } else if event.contains("event: draft.cleared") {
-            draft_text = None;
-        } else {
-            panic!("unexpected event: {event}");
+        match event["kind"].as_str() {
+            Some("thread.resolved") => resolved = true,
+            Some("thread.unresolved") => resolved = false,
+            Some("draft.updated") => {
+                draft_text = Some(payload["text"].as_str().expect("draft text").to_string());
+            }
+            Some("draft.cleared") => draft_text = None,
+            _ => panic!("unexpected event: {event}"),
         }
     }
     let snapshot = response_json(&get_path(addr, "/api/state").await);
@@ -6299,7 +6318,7 @@ async fn browser_mutations_reject_cross_origin_requests_but_allow_originless_cli
         .expect("connect rebound request");
     rebound
         .write_all(
-            b"POST /api/heartbeat HTTP/1.1\r\nHost: attacker.example\r\nOrigin: http://attacker.example\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            b"POST /api/done HTTP/1.1\r\nHost: attacker.example\r\nOrigin: http://attacker.example\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )
         .await
         .expect("write rebound request");
@@ -6316,11 +6335,14 @@ async fn browser_mutations_reject_cross_origin_requests_but_allow_originless_cli
     let origin = format!("http://{addr}");
     let same_origin = post_with_headers(
         addr,
-        "/api/heartbeat",
+        "/api/threads/missing/unresolve",
         &[("Origin", &origin), ("Sec-Fetch-Site", "same-origin")],
     )
     .await;
-    assert!(same_origin.starts_with("HTTP/1.1 200"), "{same_origin}");
+    assert!(
+        same_origin.starts_with("HTTP/1.1 404"),
+        "a same-origin mutation must reach its handler: {same_origin}"
+    );
 
     let done = post_path_no_body(addr, "/api/done").await;
     assert!(done.starts_with("HTTP/1.1 200"), "{done}");
@@ -6468,6 +6490,54 @@ async fn delete_json_path(addr: SocketAddr, path: &str, body: &str) -> String {
         .await
         .expect("read response");
     response
+}
+
+type PageSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+async fn open_page_socket(addr: SocketAddr) -> PageSocket {
+    let (socket, response) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .expect("page socket should connect");
+    assert_eq!(response.status(), 101);
+    socket
+}
+
+/// The next `{kind, payload}` event on a page socket.
+async fn next_page_event(socket: &mut PageSocket) -> Value {
+    let message = timeout(Duration::from_secs(1), socket.next())
+        .await
+        .expect("page socket message within timeout")
+        .expect("page socket should stay open")
+        .expect("page socket message should be readable");
+    serde_json::from_str(message.to_text().expect("page event should be text"))
+        .expect("page event should be JSON")
+}
+
+/// Sends a raw WebSocket handshake and returns the response head, so tests
+/// can control `Host` and `Origin` exactly.
+async fn page_socket_handshake(addr: SocketAddr, host: &str, headers: &[(&str, &str)]) -> String {
+    let mut stream = TcpStream::connect(addr).await.expect("connect to server");
+    let extra_headers = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect::<String>();
+    let request = format!(
+        "GET /api/ws HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{extra_headers}\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("write handshake");
+    // Read byte by byte: binary frames can follow a 101 head immediately.
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let byte = timeout(Duration::from_secs(1), stream.read_u8())
+            .await
+            .expect("handshake response within timeout")
+            .expect("handshake response should be readable");
+        head.push(byte);
+    }
+    String::from_utf8(head).expect("handshake head should be utf-8")
 }
 
 async fn open_get_path(addr: SocketAddr, path: &str) -> TcpStream {

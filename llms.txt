@@ -6,10 +6,10 @@
 ## Install
 
 Pre-built binary:
-  curl -sSf https://raw.githubusercontent.com/chrisraethke/discuss-cli/main/install.sh | sh
+  curl -sSf https://raw.githubusercontent.com/codesoda/discuss-cli/main/install.sh | sh
 
 From a clone (requires Rust):
-  git clone https://github.com/chrisraethke/discuss-cli.git
+  git clone https://github.com/codesoda/discuss-cli.git
   cd discuss-cli
   sh install.sh
 
@@ -40,7 +40,7 @@ Finish review to finish the session.
 ## CLI
 
 Main command:
-  discuss [--port N] [--no-open] [--no-save] [--history-dir PATH] [--verdict-options SPEC] [--verdict-prompt TEXT] FILE|HTTP(S)_URL
+  discuss [--port N] [--no-open] [--no-save] [--history-dir PATH] [--share|--no-share] [--verdict-options SPEC] [--verdict-prompt TEXT] FILE|HTTP(S)_URL
 
 Private-first PR command:
   discuss [--port N] [--no-open] [--no-save] [--history-dir PATH] pr https://github.com/OWNER/REPO/pull/NUMBER
@@ -53,6 +53,8 @@ Flags:
   --no-open           Do not open the browser automatically after the server starts.
   --no-save           Do not write a history archive when the review is done.
   --history-dir PATH  Write history archives under this directory for this invocation.
+  --share             Give the session a public link through the relay so another device can open it. Markdown, diff, and image reviews only.
+  --no-share          Keep this run local, even when the config turns sharing on.
   --verdict-options SPEC  Offer finish-review choices; grammar is id[:label][:style][!] separated by |. Use single quotes because | is a pipe and ! can trigger history expansion, e.g. 'approved:Approve|declined:Decline:negative!'. Must precede diff.
   --verdict-prompt TEXT   Custom prompt above verdict options; without --verdict-options it warns on stderr.
 
@@ -73,6 +75,8 @@ Supported settings:
   history_dir = "/path/to/history"   # optional; default is ~/.discuss/history
   no_save = false
   log_level = "info"                 # optional; DISCUSS_LOG overrides it
+  share = false                       # true shares every review through the relay
+  relay_url = "https://dis.run"      # must be https, except for a relay on this machine
 
 Environment variables:
   DISCUSS_PORT
@@ -81,6 +85,8 @@ Environment variables:
   DISCUSS_HISTORY_DIR
   DISCUSS_NO_SAVE
   DISCUSS_LOG
+  DISCUSS_SHARE
+  DISCUSS_RELAY_URL
 
 Example `discuss.config.toml` with an explicitly pinned port:
   port = 7777
@@ -96,6 +102,7 @@ Example `discuss.config.toml` with an explicitly pinned port:
 - `stderr` is reserved for status and error text.
 - The first stdout event for a normal session is `session.started`. Existing payload fields are preserved; `apiBaseUrl`, `endpoints` (`state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` with literal `{fileId}`, `done`), and short `agentInstructions` (including the invitation to pre-annotate edited documents with `kind: "agent"` threads) are additive. Agents must retain and use those exact endpoint URLs.
 - A sole HTTP/S argument starts live mode. `session.started` includes `mode: "live"`, `upstreamUrl`, and `proxyUrl`. The proxy is a fixed-upstream loopback website origin, never a Discuss API origin; agents must not send REST mutations to it. With no explicit port, both listener ports are OS-assigned. With `--port N`, the API binds N and the proxy binds N+1, failing before readiness if either is occupied.
+- A shared session (`--share`, `share = true`, or `DISCUSS_SHARE=true`) registers with the relay before it binds, then keeps one outbound WebSocket open. `session.started` adds `publicUrl`, the link for the human; `url`, `apiBaseUrl`, and `endpoints` stay on loopback and agents keep using them. Discuss does not open a browser for a shared session, and prints one stderr line that starts with `shared review:`. The session passes through the relay over HTTPS and is not end-to-end encrypted. Anyone with the link can read, comment, reply, resolve, and finish. A remote browser cannot edit blocks, request rewrites, record voice notes, or review held changes, so a shared session applies agent edits at once. Only Markdown, diff, and image reviews can be shared: `--share` with an HTML prototype, a live URL, `pr`, or `demo` exits 2, while sharing turned on by config or environment falls back to a local review with a warning. An unreachable relay exits 1 before readiness. `--no-share` forces a local review.
 - Live HTML is inspector-injected and route-scoped; `elementAnchor` includes `route`, `selector`, optional `accessibleName`, and `outerHtml`. Authentication is limited: upstream browser cookies do not implicitly belong to the proxy origin, and v1 provides no cookie import flags or production-site compatibility guarantee.
 - PR mode accepts only a strict full github.com PR URL and rejects positional files and verdict flags. It requires an installed, authenticated `gh` CLI; missing `gh` fails before readiness with platform installation and `gh auth login` instructions. Discuss shells directly to read-only `gh`/`git` commands without receiving or storing a token, loads metadata/discussion concurrently, uses an authenticated temporary filtered clone, and generates exactly one aggregate git diff with `--unified=<N>` (10 by default, overridden by the PR subcommand's `--unified <N>`). The resulting overview plus one diff file per changed path are imported automatically. `session.started` reports `prImportMode: "automatic"`; the agent waits for `pr.imported` and remains responsible only for local takes and requested AI summaries. Discuss publishes the exact confirmed review directly through `gh`.
 - PR questions and answers stay local. Finish review uses explicit include controls (off by default), an editable AI summary, and a text-first exact GFM confirmation. Only OK authorizes Discuss to recheck the PR head and publish directly through authenticated `gh`. New inline comments are grouped in one review; only confidently resolved existing review threads receive replies. Failures preserve edits; success emits `session.done`. Standalone PR comments are out of scope.

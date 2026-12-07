@@ -98,18 +98,24 @@ try {
       }
       return response;
     };
-    window.EventSource = class SmokeEventSource extends EventSource {
-      constructor(url, options) {
-        super(url, options);
-        if (url.includes('/api/events?client=page')) {
-          window.__smokeEventSource = this;
-          this.addEventListener('source.updated', event => {
-            window.__smokeSourceVersion = JSON.parse(event.data).sourceVersion;
+    // __smokeDropStream() closes the page event socket and sends reconnect
+    // attempts to a closed port until __smokeRestoreStream().
+    window.WebSocket = class SmokeSocket extends WebSocket {
+      constructor(url, protocols) {
+        const page = String(url).includes('/api/ws');
+        super(page && window.__smokeStreamDown ? 'ws://127.0.0.1:1/' : url, protocols);
+        if (page) {
+          window.__smokeSocket = this;
+          this.addEventListener('message', message => {
+            const event = JSON.parse(message.data);
+            if (event.kind === 'source.updated') window.__smokeSourceVersion = event.payload.sourceVersion;
+            if (event.kind === 'stream.sync') window.__smokeSyncs = (window.__smokeSyncs || 0) + 1;
           });
-          this.addEventListener('stream.sync', () => { window.__smokeSyncs = (window.__smokeSyncs || 0) + 1; });
         }
       }
     };
+    window.__smokeDropStream = () => { window.__smokeStreamDown = true; window.__smokeSocket.close(); };
+    window.__smokeRestoreStream = () => { window.__smokeStreamDown = false; };
   ` });
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
   await page.send('Page.navigate', { url: discussUrl });
@@ -124,7 +130,7 @@ try {
   const markdownItem = `.file-item[data-file-id=${JSON.stringify(markdownId)}]`;
   const htmlItem = `.file-item[data-file-id=${JSON.stringify(htmlId)}]`;
   await page.waitFor(`!!document.querySelector(${JSON.stringify(markdownItem)}) && !!document.querySelector('#doc-content [data-anchor-idx]')`, 'markdown page');
-  await page.waitFor(`!!window.__smokeEventSource?.onerror`, 'page event stream');
+  await page.waitFor(`window.__smokeSocket?.readyState === 1`, 'page event stream');
 
   async function comment(text, paragraphIndex) {
     const paragraph = `#doc-content p[data-anchor-idx]:nth-of-type(${paragraphIndex + 1})`;
@@ -164,20 +170,20 @@ try {
   console.log('PASS Markdown comment after active HTML push (200)');
 
   await page.send('Network.emulateNetworkConditions', offline);
-  await page.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+  await page.evaluate(`window.__smokeDropStream()`);
   try {
     await post('/api/source', { fileId: htmlId, html: html('Missed HTML push') });
   } finally {
+    await page.evaluate(`window.__smokeRestoreStream()`);
     await page.send('Network.emulateNetworkConditions', online);
   }
-  await page.waitFor(`window.__smokeSyncs >= 2 && window.__smokeEventSource?.readyState === 1`, 'reconnected stream.sync');
+  await page.waitFor(`window.__smokeSyncs >= 2 && window.__smokeSocket?.readyState === 1`, 'reconnected stream.sync');
   await page.waitFor(`window.__smokeSourceVersion === ${(await state()).sourceVersion}`, 'missed HTML source version reconciled');
   await comment('After missed HTML push', 2);
   console.log('PASS Markdown comment after missed HTML push and stream.sync (200)');
 
-  await page.send('Network.setBlockedURLs', { urls: [`${discussUrl}/api/events*`] });
   try {
-    await page.evaluate(`window.__smokeEventSource.onerror(new Event('error'))`);
+    await page.evaluate(`window.__smokeDropStream()`);
     const originalMarkdown = fs.readFileSync(path.join(fixtureDir, 'notes.md'), 'utf8');
     const anchors = (await state()).threads.filter(thread => String(thread.fileId) === markdownId)
       .map(thread => ({ threadId: thread.id, anchorStart: thread.anchorStart, anchorEnd: thread.anchorEnd }));
@@ -197,7 +203,7 @@ try {
     await page.waitFor(`!!document.querySelector('.new-thread-editor .mutation-error')`, 'visible stale save error');
     assert.ok(!(await state()).threads.some(thread => thread.text === 'Must reject missed Markdown update'));
   } finally {
-    await page.send('Network.setBlockedURLs', { urls: [] });
+    await page.evaluate(`window.__smokeRestoreStream()`);
   }
   console.log('PASS missed Markdown push rejects stale UI Save (409 with error UI)');
   assert.deepEqual(threadStatuses, [200, 200, 200, 409], 'three saves and one stale rejection');

@@ -125,6 +125,19 @@ The live iframe sandbox permits scripts, same-origin app behavior, forms, modals
 
 Authentication is intentionally limited in v1. Upstream browser cookies belong to the upstream origin, not the loopback proxy, and there are no `--cookie` or `--cookie-file` flags yet. Authenticated/public production sites may show login pages or fail because of Secure/Domain/SameSite cookies, SSO, anti-bot checks, or hard-coded origin assumptions. Do not attempt browser-profile cookie discovery or promise production-site compatibility.
 
+### Shared sessions
+
+A session is shared when the human passes `--share`, or when their config sets `share = true`. It gets a public link so they can review from another device. **Do not add `--share` yourself** unless the human asks for it: a shared session passes through the `dis.run` relay.
+
+When `session.started.payload.publicUrl` is present:
+
+- Give the human that exact link. Discuss does not open a browser for a shared session, so the link is how they reach the review.
+- Keep using `url`, `apiBaseUrl`, and `endpoints` for every API call. They stay on loopback. Never send API calls to `publicUrl`.
+- Edits you make with `POST /api/source` apply at once. A shared session does not hold them for the human's OK, and `POST /api/proposals` is not needed.
+- The human cannot edit blocks, request rewrites, or record voice notes from the shared page. Expect ordinary threads and replies only.
+
+Only Markdown, diff, and image reviews can be shared. `--share` with an HTML prototype, a live URL, `pr`, or `demo` exits 2. If sharing comes from config, those reviews run locally with a warning on stderr; tell the human the review is on this machine only. If the relay cannot be reached, discuss exits 1 before `session.started`; report the error, and offer `--no-share` for a local review.
+
 ### Verdict options
 
 When the user wants an explicit final review decision (for example, "review this plan, then tell me approved or declined"), pass `--verdict-options` before any `diff` subcommand. Keep it to 2-4 short labels; decline/blocker-style options should usually require feedback with `!` so the transcript explains why.
@@ -498,7 +511,7 @@ curl -s -X POST "$API_BASE/api/agent/status" -H 'Content-Type: application/json'
 
 ## Stdout event kinds
 
-- `session.started` → `{url, apiBaseUrl, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?}` — `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, and `unresolveTemplate` (all with literal `{threadId}`), `blocksTemplate` (with literal `{fileId}`), and `done`; `mode: "live"` includes `proxyUrl` and `upstreamUrl`, while ordinary sessions omit both
+- `session.started` → `{url, apiBaseUrl, publicUrl?, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?}` — `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, and `unresolveTemplate` (all with literal `{threadId}`), `blocksTemplate` (with literal `{fileId}`), and `done`; `mode: "live"` includes `proxyUrl` and `upstreamUrl`, while ordinary sessions omit both; a shared session adds `publicUrl`, the link to give the human
 - `session.done` → final transcript payload with optional `verdict: {optionId, label, feedback?, decidedAt}`
 Voice audio paths are session-local: `session.done` and saved transcript archives omit `audioId` and `audioPath`. Process shutdown removes the audio; consume it during the session.
 

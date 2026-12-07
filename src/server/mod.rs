@@ -17,6 +17,7 @@ mod pages;
 mod pr;
 mod prefs;
 mod proposals;
+mod relay;
 mod response;
 mod source;
 mod threads;
@@ -59,8 +60,8 @@ use drafts::{
 };
 use files::{MAX_HTML_BYTES, get_html_asset, get_html_file, post_api_files};
 use pages::{
-    get_api_events, get_api_file_raw, get_api_state, get_api_version, get_discuss_inspect_js,
-    get_mermaid_js, get_mermaid_shim_js, get_root, post_api_heartbeat,
+    get_api_events, get_api_file_raw, get_api_state, get_api_version, get_api_ws,
+    get_discuss_inspect_js, get_mermaid_js, get_mermaid_shim_js, get_root,
 };
 use pr::{
     delete_api_pr_file_viewed, get_api_pr_draft, post_api_pr_cancel, post_api_pr_confirm,
@@ -82,6 +83,9 @@ use threads::{
 const JAVASCRIPT_CONTENT_TYPE: &str = "application/javascript";
 const ASSET_CACHE_CONTROL: &str = "public, max-age=86400";
 const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
+/// How often the server pings a review page's socket. A page that answers no
+/// ping for two intervals is treated as gone.
+const PAGE_SOCKET_PING_INTERVAL: Duration = Duration::from_secs(20);
 const MAX_IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const MIN_IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -151,6 +155,13 @@ where
     spawn_idle_timer(app_state.clone());
 
     let router = build_router(app_state.clone());
+    let relay_bridge = app_state.relay().cloned().map(|session| {
+        tokio::spawn(relay::run_bridge(
+            session,
+            router.clone(),
+            app_state.clone(),
+        ))
+    });
     let shutdown_signal = app_state.shutdown.clone();
     let mut internal_shutdown = shutdown_signal.subscribe();
 
@@ -167,6 +178,11 @@ where
             addr: listening_addr,
             source,
         });
+    if let Some(bridge) = relay_bridge {
+        // The bridge tells the relay the session is over. Give it a moment,
+        // but never let a slow relay hold the process open.
+        let _ = tokio::time::timeout(relay::BRIDGE_SHUTDOWN_GRACE, bridge).await;
+    }
     app_state.flush_source_writes().await;
     result
 }
@@ -241,7 +257,7 @@ fn build_router(app_state: AppState) -> Router {
         .route("/api/files/{id}/raw", get(get_api_file_raw))
         .route("/api/files/{id}/blocks", get(get_api_file_blocks))
         .route("/api/events", get(get_api_events))
-        .route("/api/heartbeat", post(post_api_heartbeat))
+        .route("/api/ws", get(get_api_ws))
         .route("/api/prefs", post(post_api_prefs))
         .route(
             "/api/drafts/new-thread",
@@ -379,7 +395,23 @@ async fn reject_cross_origin_mutations(request: Request<Body>, next: Next) -> Re
         return next.run(request).await;
     }
 
-    let headers = request.headers();
+    if !request_origin_allowed(request.headers()) {
+        return cross_origin_error("browser mutations must originate from the Discuss UI origin");
+    }
+
+    next.run(request).await
+}
+
+/// The one rejection every `request_origin_allowed` failure answers with.
+pub(super) fn cross_origin_error(message: &'static str) -> Response {
+    api_error_response(StatusCode::FORBIDDEN, "cross_origin_request", message)
+}
+
+/// Whether a request comes from the Discuss UI's own origin. A browser
+/// request must carry an `Origin` equal to the loopback origin in `Host`;
+/// clients that send neither `Origin` nor `Sec-Fetch-Site` (agents, curl) are
+/// not browsers and are allowed.
+pub(super) fn request_origin_allowed(headers: &axum::http::HeaderMap) -> bool {
     let origin = headers
         .get(axum::http::header::ORIGIN)
         .and_then(|value| value.to_str().ok());
@@ -388,19 +420,10 @@ async fn reject_cross_origin_mutations(request: Request<Body>, next: Next) -> Re
         .get(axum::http::header::HOST)
         .and_then(|value| value.to_str().ok())
         .and_then(loopback_origin_from_host);
-    let allowed = match origin {
+    match origin {
         Some(origin) => expected_origin.as_deref() == Some(origin),
         None => !browser_request,
-    };
-    if !allowed {
-        return api_error_response(
-            StatusCode::FORBIDDEN,
-            "cross_origin_request",
-            "browser mutations must originate from the Discuss UI origin",
-        );
     }
-
-    next.run(request).await
 }
 
 fn loopback_origin_from_host(host: &str) -> Option<String> {

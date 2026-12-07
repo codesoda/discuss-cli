@@ -10,6 +10,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **HTML threads show a short label** — the sidebar now shows just the clicked element and its text, like `div.step (4) “2 · After skip 3”`, on one line. The CSS selector and full page path no longer crowd the thread header. Agents still get both in the thread payload.
 
+## [0.14.0] - 2026-12-07
+
+### Added
+
+- **Review from another device** — `discuss --share plan.md` gives the session a public link such as `https://x7km2p9qr4tn.dis.run`, so you can review from a phone or another computer while `discuss` runs on a machine with no screen. `discuss` dials out to the relay at `dis.run`; it opens no inbound port. Anyone with the link can read, comment, reply, resolve, and finish the review. The session passes through `dis.run` over HTTPS and is not end-to-end encrypted. Set `share = true` in `~/.discuss/discuss.config.toml` (or `DISCUSS_SHARE=true`) to share every review from one machine, `--no-share` to keep one run local, and `relay_url` (or `DISCUSS_RELAY_URL`) to use another relay. `session.started` adds `publicUrl`; every other URL stays on loopback. Markdown, diff, and image reviews can be shared. Block editing, rewrite requests, voice notes, and held agent edits are off in a shared session, and its theme and layout changes are not saved.
+
+### Changed
+
+- **The review page waits longer between reconnect attempts** — when the event socket keeps failing, the wait doubles from 1 second up to 30 seconds. The page marks the review finished when the server closes the socket with code 4410.
+
+- **The review page gets live updates over a WebSocket** — the page opens `GET /api/ws` in place of the `/api/events?client=page` SSE stream and the 30-second heartbeat requests. The socket carries the same events and `stream.sync` signals, and an open socket marks the page as open for the idle prompt. Other websites cannot open it. `/api/events` is unchanged for agents.
+
+### Removed
+
+- **`POST /api/heartbeat`** — this browser-internal route is gone; the page no longer calls it.
+- **`?client=page` on `/api/events`** — the page-only SSE variant is gone; the query is now ignored.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added

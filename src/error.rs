@@ -82,6 +82,9 @@ pub enum DiscussError {
 
     #[error("diff error: {message}")]
     DiffError { message: String },
+
+    #[error("could not share this session: {message}")]
+    RelayError { message: String },
 }
 
 #[cfg(test)]

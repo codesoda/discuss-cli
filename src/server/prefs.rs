@@ -62,6 +62,13 @@ pub(super) async fn post_api_prefs(
         return (StatusCode::OK, Json(PrefsResponse { prefs })).into_response();
     }
 
+    // A shared session can be changed from another machine, and that must
+    // never write to this one. The change lasts until the session ends.
+    if app_state.is_shared() {
+        let prefs = app_state.merge_session_prefs(&patch);
+        return (StatusCode::OK, Json(PrefsResponse { prefs })).into_response();
+    }
+
     match prefs::merge_and_save(&app_state.prefs_path, &patch) {
         Ok(prefs) => (StatusCode::OK, Json(PrefsResponse { prefs })).into_response(),
         Err(error) => api_error_response(

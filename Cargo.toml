@@ -1,11 +1,16 @@
 [package]
 name = "discuss"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A Rust CLI for live bidirectional markdown review sessions."
 repository = "https://github.com/codesoda/discuss-cli"
 license = "MIT"
+
+[workspace]
+members = ["crates/discuss-relay-protocol"]
+# Plain `cargo build`, `clippy` and `test` at the root cover every member.
+default-members = [".", "crates/discuss-relay-protocol"]
 
 [profile.release]
 strip = true
@@ -19,6 +24,7 @@ futures-util = "0.3"
 clap = { version = "4.5.50", features = ["derive"] }
 comrak = { version = "0.52.0", default-features = false }
 directories = "6"
+discuss-relay-protocol = { path = "crates/discuss-relay-protocol" }
 encoding_rs = "0.8"
 flate2 = "1.1"
 open = "5.3.4"
@@ -36,6 +42,7 @@ thiserror = "2.0.18"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 toml = "0.8.23"
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace", "fs"] }
 tracing = "0.1"
 tracing-appender = "0.2"

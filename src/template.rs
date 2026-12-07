@@ -766,10 +766,12 @@ mod tests {
     }
 
     #[test]
-    fn bundled_template_subscribes_to_sse_and_applies_incremental_events() {
+    fn bundled_template_opens_event_socket_and_applies_incremental_events() {
         let page = render_page("<p>Doc</p>", r#"{"threads":[]}"#, "[]", None);
 
-        assert!(page.contains("new EventSource('/api/events?client=page')"));
+        assert!(page.contains("new WebSocket(eventSocketUrl())"));
+        assert!(page.contains("`${scheme}//${window.location.host}/api/ws`"));
+        assert!(page.contains("if (kind === 'stream.sync') {"));
         assert!(page.contains("'thread.created'"));
         assert!(page.contains("'thread.deleted'"));
         assert!(page.contains("'thread.resolved'"));
@@ -802,22 +804,19 @@ mod tests {
     }
 
     #[test]
-    fn bundled_template_sends_browser_heartbeat() {
+    fn bundled_template_uses_the_event_socket_for_liveness() {
         let page = render_page("<p>Doc</p>", r#"{"threads":[]}"#, "[]", None);
 
-        assert!(page.contains("const HEARTBEAT_INTERVAL_MS = 30000"));
-        assert!(page.contains("fetch('/api/heartbeat'"));
-        assert!(page.contains("setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)"));
-        assert!(page.contains("clearInterval(heartbeatTimer)"));
+        // The open socket is the liveness signal; the page sends no
+        // heartbeat requests and does not use the agent-facing SSE stream.
+        assert!(!page.contains("/api/heartbeat"));
+        assert!(!page.contains("EventSource"));
+        assert!(page.contains("window.addEventListener('beforeunload', stopEventStream)"));
 
-        let event_stream = page
-            .find("startEventStream();")
-            .expect("template should start SSE");
-        let heartbeat = page
-            .find("startHeartbeat();")
-            .expect("template should start heartbeat");
-
-        assert!(event_stream < heartbeat);
+        let complete = page
+            .find("function markReviewComplete(")
+            .expect("template should define markReviewComplete");
+        assert!(page[complete..].contains("stopEventStream();"));
     }
 
     #[test]
@@ -942,13 +941,13 @@ mod tests {
             "'pr.publication.failed'",
             "'pr.publication.succeeded'",
         ] {
-            assert!(page.contains(kind), "missing SSE kind {kind}");
+            assert!(page.contains(kind), "missing event kind {kind}");
         }
         assert!(page.contains("loadState().prSession?.phase === 'loading'"));
         assert!(page.contains("window.location.reload();"));
         assert!(page.contains("markReviewComplete({"));
         assert!(page.contains(
-            "source.onopen = () => { reconcilePrSessionFromServer(); refreshAgentStatuses(); loadProposals(); };"
+            "socket.onopen = () => { eventReconnectDelay = EVENT_RECONNECT_DELAY_MS; reconcilePrSessionFromServer(); if (!isSharedSession()) { refreshAgentStatuses(); loadProposals(); } };"
         ));
         assert!(
             page.contains("if (localSession.phase === 'loading' && remote.phase !== 'loading')")

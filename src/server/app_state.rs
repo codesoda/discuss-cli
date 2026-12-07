@@ -16,7 +16,8 @@ use crate::Config;
 use crate::events::{Event, EventEmitter, EventKind};
 use crate::history;
 use crate::pr::{GithubPrUrl, PrPhase, PrReviewState};
-use crate::prefs;
+use crate::prefs::{self, UiPrefs};
+use crate::relay::RelaySession;
 use crate::sse::{BroadcastEvent, EventBus};
 use crate::state::{
     DemoScenarioLink, File, FileId, FileKind, SharedState, Source, State, ThreadId, default_file_id,
@@ -102,10 +103,15 @@ pub struct AppState {
     pub(super) shutdown: ShutdownSignal,
     pub(super) activity: ActivityTracker,
     idle_timeout_secs: Arc<AtomicU64>,
+    page_ping_interval: Duration,
     pub(super) verdict_config: Arc<Option<VerdictConfig>>,
     live_frame_url: Arc<Option<String>>,
     demo_scenarios: Arc<Option<Vec<DemoScenarioLink>>>,
     offline_demo: Arc<AtomicBool>,
+    relay: Option<Arc<RelaySession>>,
+    /// Preference changes made during a shared session. They are never
+    /// written to disk, because a remote browser can make them.
+    session_prefs: Arc<Mutex<UiPrefs>>,
     pub(crate) pr_review: Option<Arc<std::sync::RwLock<PrReviewState>>>,
     pr_execution_mode: Arc<std::sync::RwLock<PrExecutionMode>>,
     next_thread_number: Arc<AtomicU64>,
@@ -148,10 +154,13 @@ impl AppState {
             shutdown: ShutdownSignal::new(),
             activity: ActivityTracker::new(),
             idle_timeout_secs: Arc::new(AtomicU64::new(Config::default().idle_timeout_secs)),
+            page_ping_interval: super::PAGE_SOCKET_PING_INTERVAL,
             verdict_config: Arc::new(None),
             live_frame_url: Arc::new(None),
             demo_scenarios: Arc::new(None),
             offline_demo: Arc::new(AtomicBool::new(false)),
+            relay: None,
+            session_prefs: Arc::new(Mutex::new(UiPrefs::default())),
             pr_review: None,
             pr_execution_mode: Arc::new(std::sync::RwLock::new(PrExecutionMode::AgentEvent)),
             next_thread_number: Arc::new(AtomicU64::new(1)),
@@ -658,6 +667,13 @@ impl AppState {
         self
     }
 
+    /// Publishes this session through the relay. The server opens the
+    /// publisher socket when it starts serving.
+    pub fn with_relay(mut self, relay: RelaySession) -> Self {
+        self.relay = Some(Arc::new(relay));
+        self
+    }
+
     pub(crate) fn with_shared_demo_lifecycle(mut self, owner: &AppState) -> Self {
         self.emitter = owner.emitter.clone();
         self.done_started = owner.done_started.clone();
@@ -730,6 +746,33 @@ impl AppState {
         self.offline_demo.load(Ordering::Relaxed)
     }
 
+    pub(super) fn relay(&self) -> Option<&Arc<RelaySession>> {
+        self.relay.as_ref()
+    }
+
+    pub(super) fn is_shared(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    /// The preferences a page should render with: the saved ones, plus any
+    /// change made during a shared session.
+    pub(super) fn current_prefs(&self) -> UiPrefs {
+        let saved = prefs::load(&self.prefs_path);
+        match self.session_prefs.lock() {
+            Ok(session) => saved.merged_with(&session),
+            Err(_) => saved,
+        }
+    }
+
+    /// Applies a preference change for this session only and returns the
+    /// preferences now in effect.
+    pub(super) fn merge_session_prefs(&self, patch: &UiPrefs) -> UiPrefs {
+        if let Ok(mut session) = self.session_prefs.lock() {
+            *session = session.clone().merged_with(patch);
+        }
+        self.current_prefs()
+    }
+
     pub(crate) fn signal_shutdown(&self) {
         self.shutdown.signal();
     }
@@ -741,16 +784,18 @@ impl AppState {
         self
     }
 
+    /// Sets how often a review page's socket is pinged. Tests shorten it.
+    pub fn with_page_ping_interval(mut self, interval: Duration) -> Self {
+        self.page_ping_interval = interval;
+        self
+    }
+
+    pub(super) fn page_ping_interval(&self) -> Duration {
+        self.page_ping_interval
+    }
+
     pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
         self.shutdown.subscribe()
-    }
-
-    pub fn last_heartbeat_at(&self) -> std::result::Result<Instant, String> {
-        self.activity.last_heartbeat_at()
-    }
-
-    pub(super) fn record_heartbeat(&self) -> std::result::Result<Instant, String> {
-        self.activity.record_heartbeat()
     }
 
     pub(super) fn record_mutation(&self) {
@@ -865,7 +910,6 @@ pub(super) struct ActivityTracker {
 
 #[derive(Debug)]
 pub(super) struct ActivityState {
-    last_heartbeat_at: Instant,
     last_mutation_at: Instant,
     last_page_change_at: Instant,
     open_pages: usize,
@@ -889,31 +933,12 @@ impl ActivityTracker {
 
         Self {
             inner: Arc::new(Mutex::new(ActivityState {
-                last_heartbeat_at: now,
                 last_mutation_at: now,
                 last_page_change_at: now,
                 open_pages: 0,
                 last_idle_emit_at: None,
             })),
         }
-    }
-
-    pub(super) fn last_heartbeat_at(&self) -> std::result::Result<Instant, String> {
-        self.inner
-            .lock()
-            .map(|state| state.last_heartbeat_at)
-            .map_err(|_| "activity lock poisoned".to_string())
-    }
-
-    pub(super) fn record_heartbeat(&self) -> std::result::Result<Instant, String> {
-        self.inner
-            .lock()
-            .map(|mut state| {
-                let now = Instant::now();
-                state.last_heartbeat_at = now;
-                now
-            })
-            .map_err(|_| "activity lock poisoned".to_string())
     }
 
     pub(super) fn record_mutation(&self) -> std::result::Result<Instant, String> {
@@ -958,15 +983,12 @@ impl ActivityTracker {
             .inner
             .lock()
             .map_err(|_| "activity lock poisoned".to_string())?;
-        // An open review page is not idle, even when its tab throttles heartbeats.
+        // An open review page is not idle.
         if state.open_pages > 0 {
             return Ok(None);
         }
 
-        let last_activity_at = state
-            .last_heartbeat_at
-            .max(state.last_mutation_at)
-            .max(state.last_page_change_at);
+        let last_activity_at = state.last_mutation_at.max(state.last_page_change_at);
         let idle_for = now.saturating_duration_since(last_activity_at);
 
         if idle_for < idle_timeout {

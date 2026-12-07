@@ -164,6 +164,27 @@ The live iframe permits scripts, same-origin app behavior, forms, modals, popups
 
 `session.started` reports `mode: "live"`, the unchanged `upstreamUrl`, the actual `proxyUrl`, and the API `endpoints` map. Agents must use the reported API endpoints for all Discuss mutations—never `proxyUrl`, which is only the iframe's fixed-upstream website origin. With no `--port`, both listeners use independent OS-assigned ports. With explicit `--port N`, the API binds exactly to `N` and the proxy to `N + 1`; either collision fails before readiness.
 
+### Reviewing from another device
+
+```sh
+discuss --share plan.md
+discuss --share diff
+```
+
+`--share` gives the session a public link, such as `https://x7km2p9qr4tn.dis.run`, so you can review from a phone or another computer while `discuss` runs on a machine with no screen. `discuss` dials out to the relay at `dis.run` and keeps one connection open. It opens no inbound port, and it does not open a browser on the machine that runs it.
+
+Anyone who has the link can read the review, comment, reply, resolve, and finish it. The link stops working when the review is done. Treat it like a password and share it only with people you trust.
+
+**The session passes through `dis.run`.** The connection uses HTTPS, but the content is not end-to-end encrypted, so do not share a document you would not send through a third-party service. Each shared run prints one line on stderr with the link, the relay, and the setting that turned sharing on.
+
+A remote browser cannot change the machine that shares the session. Block editing, **Request rewrite…**, voice notes, and **Review changes before applying** are off in a shared session, so agent edits apply at once. Theme and layout changes last until the session ends and are not saved.
+
+Sharing works for Markdown, diff, and image reviews. `--share` with an HTML prototype, a live website, `discuss pr`, or `discuss demo` exits 2.
+
+To share every review from one machine, add `share = true` to `~/.discuss/discuss.config.toml` on that machine. Session kinds that cannot be shared then run locally with a warning. `--no-share` keeps one run local. If the relay cannot be reached, a shared run exits 1 before it starts.
+
+`session.started` adds `publicUrl` for a shared session. Agents keep using `url`, `apiBaseUrl`, and `endpoints`, which stay on loopback.
+
 ### Reviewing a git diff
 
 ```sh
@@ -220,6 +241,8 @@ Everything created during review stays local by default. Diff file headers inclu
 | `--no-open` | off | Don't auto-launch the browser |
 | `--history-dir <path>` | `~/.discuss/history` | Where transcripts get written |
 | `--no-save` | off | Don't persist transcripts |
+| `--share` | off | Give the session a public link through the relay, for review from another device. Markdown, diff, and image reviews only |
+| `--no-share` | off | Keep this run local, even when the config turns sharing on |
 | `--max-diff-bytes <N>` | `5242880` | (diff mode) Diff size cap; `0` disables |
 | `--unified <N>` | `10` | (`pr` subcommand) Unchanged context lines around each diff hunk |
 | `--verdict-options <SPEC>` | off | Offer finish-review choices; SPEC is `id[:label][:style][!]` separated by `\|`, e.g. `approved:Approve\|declined:Decline:negative!` |
@@ -253,6 +276,8 @@ Config layers, lowest to highest precedence: defaults, `~/.discuss/discuss.confi
 | `DISCUSS_NO_SAVE` | `no_save` | Skip transcript persistence |
 | `DISCUSS_LOG` | `log_level` | Log level |
 | `DISCUSS_MAX_DIFF_BYTES` | `max_diff_bytes` | Diff size cap |
+| `DISCUSS_SHARE` | `share` | Share every review through the relay (`true` or `false`, default `false`) |
+| `DISCUSS_RELAY_URL` | `relay_url` | Relay base URL (default `https://dis.run`). Must be `https`, except for a relay on this machine |
 
 ### Exit codes
 
@@ -268,12 +293,12 @@ An LLM-oriented reference lives at [`llms.txt`](llms.txt).
 
 ## HTTP API
 
-Agents should use the exact URLs in `session.started.payload.endpoints` rather than infer a port. This table lists the agent-facing routes. Browser-internal routes (heartbeat, drafts, bundled assets) are omitted.
+Agents should use the exact URLs in `session.started.payload.endpoints` rather than infer a port. This table lists the agent-facing routes. Browser-internal routes (event socket, drafts, bundled assets) are omitted.
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/state` | Current snapshot: threads, replies, takes, drafts, files, verdictConfig, sourceVersion, fileSourceVersions (per-file source versions) |
-| `GET` | `/api/events` | SSE event stream (browser UI) |
+| `GET` | `/api/events` | SSE event stream |
 | `GET` | `/api/version` | Cached, non-fatal update check with release notes for every newer stable GitHub release |
 | `GET` | `/api/files/{fileId}/raw` | Raw bytes for an image file |
 | `GET` | `/files/{fileId}` | Served HTML prototype with inspector/base injection |
@@ -299,7 +324,7 @@ One newline-delimited JSON object per line. The `/discuss` skill consumes them v
 
 | Kind | When | Payload notes |
 |------|------|---------------|
-| `session.started` | Server bound and listening | `{url, apiBaseUrl, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?, unified?}`. `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` (literal `{fileId}`), and `done`. Live sessions include `proxyUrl`/`upstreamUrl`. PR sessions include `prUrl`, `prImportMode: "automatic"`, a one-session bearer secret for summary callbacks, and compatibility import/publication-result endpoints. |
+| `session.started` | Server bound and listening | `{url, apiBaseUrl, publicUrl?, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?, unified?}`. `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` (literal `{fileId}`), and `done`. Live sessions include `proxyUrl`/`upstreamUrl`. Shared sessions include `publicUrl`, the link for the human; every other URL stays on loopback. PR sessions include `prUrl`, `prImportMode: "automatic"`, a one-session bearer secret for summary callbacks, and compatibility import/publication-result endpoints. |
 | `thread.created` | A thread was created | `{id, fileId, kind, anchorStart, anchorEnd, imageAnchor?, elementAnchor?, snippet, text, breadcrumb, createdAt}`. Live `elementAnchor` values include `route` and `accessibleName`. User threads have `u-N` ids. Agent pre-annotations echo here too, with `kind: "agent"` and `a-N` ids; agents should ignore their own echoes. |
 | `reply.added` | Human posted a reply | `{id, threadId, text, createdAt}` |
 | `thread.resolved` / `thread.unresolved` | Resolution toggled | Resolve includes `resolution: {decision, resolvedAt, resolvedBy?}`. Attribution is caller-declared, not authenticated; omitted `resolvedBy` means unspecified (including legacy callers), not user-resolved. |
