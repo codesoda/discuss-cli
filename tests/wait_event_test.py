@@ -43,6 +43,10 @@ class WaitEventTests(unittest.TestCase):
             f.write(b'{"kind":"reply.added"}\n')
         self.assertEqual(self.result(self.waiter(1)), ["LINES=2", '{"kind":"reply.added"}'])
 
+    def test_zero_padded_cursor_is_decimal(self):
+        self.events.write_bytes(b'old\n' * 8 + b'new\n')
+        self.assertEqual(self.result(self.waiter('08')), ['LINES=9', 'new'])
+
     def test_prompt_filter_advances_cursor_but_preserves_pr_and_source(self):
         self.events.write_text(
             '{"kind":"session.started"}\n'

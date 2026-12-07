@@ -44,7 +44,7 @@ new_events() {
   bytes=$(wc -c < "$EVENTS_FILE" 2>/dev/null) || return
   bytes=${bytes//[[:space:]]/}
   [ "$bytes" != 0 ] || return 1
-  head -c "$bytes" "$EVENTS_FILE" | tail -n +"$((HANDLED + 1))" | python3 -c '
+  head -c "$bytes" "$EVENTS_FILE" | tail -n +"$((10#$HANDLED + 1))" | python3 -c '
 import json, sys
 
 def invalid_constant(token):
