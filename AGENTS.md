@@ -63,6 +63,11 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
+## Docs and Scratch
+
+- Keep `docs/` evergreen. Update the owning guide when behavior changes, use stable unversioned guide names, and link to the owning guide instead of copying it. Do not include plan history, temporary status, task lists, or run evidence. Put plans, project sequencing, decisions, and unfinished work in `/.agent-artifacts/plans/`. This repository is public: do not put relay plans or relay abuse controls in `docs/` or in GitHub issues. Before removing shared history from a guide, transfer any dependencies, decisions, and unfinished work to the plan and preserve reusable contracts and checks.
+- Put transient agent drafts, scratch scripts, intermediate reports, and temporary files otherwise written to `/tmp` in the ignored repo-root `/.agent-artifacts/`. Keep temporary repository clones, including shallow clones, in `/tmp`, not in `.agent-artifacts/`. Do not put credentials, private evidence, or sensitive run output in scratch. Moving a tracked file into ignored scratch appears as a deletion in Git; check the diff and links before removing it.
+
 ## Rust Patterns
 
 - Shared fallible APIs should use `discuss::DiscussError` and `discuss::Result`, re-exported from `src/lib.rs`.
@@ -76,7 +81,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Markdown rendering lives in `src/render.rs` as pure `render(&str) -> String`; configure Comrak there, and keep the dependency on `default-features = false` unless a future story explicitly needs CLI/syntax-highlighting features.
 - Bundled page-shell rendering lives in `src/template.rs`; call `render_page(rendered_markdown, initial_state_json)` after markdown rendering to preserve `discuss.html` while injecting `#doc-content` and seeding `window.__DISCUSS_INITIAL_STATE__`.
 - `src/template.rs` must target the real `#doc-content` section after `<body>` because the template's top instructional comment also mentions `<section id="doc-content">`.
-- Bundled browser assets live in `assets/` and are exposed through `src/assets.rs`; `render_page` inlines the Mermaid shim, while `assets::mermaid_js()` provides the minified asset for later static routes. Demo-session fixtures are the one carve-out: they are session *inputs*, not browser assets, so they live in `assets/demo/` and are embedded by `src/server/demo.rs` (which also embeds `docs/demo.gif` directly, rather than duplicating a 3 MB blob — see decision D11 in `docs/plans/demo-mode.md`). Keep them out of `src/assets.rs`.
+- Bundled browser assets live in `assets/` and are exposed through `src/assets.rs`; `render_page` inlines the Mermaid shim, while `assets::mermaid_js()` provides the minified asset for later static routes. Demo-session fixtures are the one carve-out: they are session *inputs*, not browser assets, so they live in `assets/demo/` and are embedded by `src/server/demo.rs` (which also embeds `docs/demo.gif` directly, rather than duplicating a 3 MB blob). Keep them out of `src/assets.rs`.
 - Static browser asset routes live in `src/server.rs`; keep them exact-path, serve from `src/assets.rs`, and include `Cache-Control: public, max-age=86400`.
 - Image files are read once as bytes during session loading, keep `File.content` empty, and are served only through `GET /api/files/{id}/raw` with the extension-derived image MIME type, an execution-blocking `Content-Security-Policy: sandbox`, and the standard one-day cache header. Rendered image URLs include a content-hash query so reused ports/file ids cannot show stale bytes across sessions. Unknown and non-image ids return structured 404 JSON.
 - State protocol types live in `src/state/types.rs`; keep serde field names camelCase, serialize `ThreadId` transparently as a string, and encode new-thread draft anchor ranges as `"start-end"` JSON object keys.
