@@ -182,10 +182,14 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.route('**/*', route => ['127.0.0.1', 'localhost'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
   await context.addInitScript(() => {
-    const Native = window.WebSocket;
-    window.WebSocket = class extends Native {
-      constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfStreamOpen = true; }); }
-    };
+    // Builds before the WebSocket change stream page events over EventSource.
+    // Hook both so one harness can measure either side of that change.
+    for (const name of ['WebSocket', 'EventSource']) {
+      const Native = window[name];
+      window[name] = class extends Native {
+        constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfStreamOpen = true; }); }
+      };
+    }
   });
   const requested = process.env.DELAY_PROFILES?.split(',') || Object.keys(workload.profiles);
   const scenarios = {};

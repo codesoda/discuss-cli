@@ -102,6 +102,7 @@ pub struct AppState {
     pub(super) shutdown: ShutdownSignal,
     pub(super) activity: ActivityTracker,
     idle_timeout_secs: Arc<AtomicU64>,
+    page_ping_interval: Duration,
     pub(super) verdict_config: Arc<Option<VerdictConfig>>,
     live_frame_url: Arc<Option<String>>,
     demo_scenarios: Arc<Option<Vec<DemoScenarioLink>>>,
@@ -148,6 +149,7 @@ impl AppState {
             shutdown: ShutdownSignal::new(),
             activity: ActivityTracker::new(),
             idle_timeout_secs: Arc::new(AtomicU64::new(Config::default().idle_timeout_secs)),
+            page_ping_interval: super::PAGE_SOCKET_PING_INTERVAL,
             verdict_config: Arc::new(None),
             live_frame_url: Arc::new(None),
             demo_scenarios: Arc::new(None),
@@ -739,6 +741,16 @@ impl AppState {
             .store(idle_timeout_secs, Ordering::Relaxed);
 
         self
+    }
+
+    /// Sets how often a review page's socket is pinged. Tests shorten it.
+    pub fn with_page_ping_interval(mut self, interval: Duration) -> Self {
+        self.page_ping_interval = interval;
+        self
+    }
+
+    pub(super) fn page_ping_interval(&self) -> Duration {
+        self.page_ping_interval
     }
 
     pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
