@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The review page gets live updates over a WebSocket** — the page opens `GET /api/ws` in place of the `/api/events?client=page` SSE stream and the 30-second heartbeat requests. The socket carries the same events and `stream.sync` signals, and an open socket marks the page as open for the idle prompt. Other websites cannot open it. `/api/events` is unchanged for agents.
+
+### Removed
+
+- **`POST /api/heartbeat`** — this browser-internal route is gone; the page no longer calls it.
+- **`?client=page` on `/api/events`** — the page-only SSE variant is gone; the query is now ignored.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added

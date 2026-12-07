@@ -48,7 +48,7 @@ test('proposal resync retries a snapshot overtaken by an SSE event', async () =>
   assert.equal(fetches, 2);
   assert.equal(map.get('a').proposalId, 'new');
   assert.equal(resets, 1);
-  assert.match(page, /source\.onopen = .*loadProposals\(\)/);
+  assert.match(page, /socket\.onopen = .*loadProposals\(\)/);
 });
 
 test('agent status expires on the activity timer without another server event', () => {

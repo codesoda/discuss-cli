@@ -38,7 +38,7 @@ async function scenario(page, base, name, config, waitEvent) {
     seeded.push(await post(`${base}/api/threads`, { anchorStart: 2 + i * 7, anchorEnd: 2 + i * 7, snippet: `Section ${String(i).padStart(4, '0')}`, text: `Seeded review point ${i}` }));
   }
   await page.goto(base, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => window.__perfSseOpen === true);
+  await page.waitForFunction(() => window.__perfStreamOpen === true);
   const id = seeded[0].id;
   await page.locator(`.thread-marker[data-thread-id="${id}"]`).first().click();
   const thread = page.locator(`.thread[data-thread-id="${id}"]`);
@@ -89,9 +89,9 @@ try {
     return route.abort();
   });
   await context.addInitScript(() => {
-    const Native = window.EventSource;
-    window.EventSource = class extends Native {
-      constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfSseOpen = true; }); }
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...args) { super(...args); this.addEventListener('open', () => { window.__perfStreamOpen = true; }); }
     };
   });
   const page = await context.newPage();

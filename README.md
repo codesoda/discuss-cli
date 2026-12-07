@@ -268,12 +268,12 @@ An LLM-oriented reference lives at [`llms.txt`](llms.txt).
 
 ## HTTP API
 
-Agents should use the exact URLs in `session.started.payload.endpoints` rather than infer a port. This table lists the agent-facing routes. Browser-internal routes (heartbeat, drafts, bundled assets) are omitted.
+Agents should use the exact URLs in `session.started.payload.endpoints` rather than infer a port. This table lists the agent-facing routes. Browser-internal routes (event socket, drafts, bundled assets) are omitted.
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/state` | Current snapshot: threads, replies, takes, drafts, files, verdictConfig, sourceVersion, fileSourceVersions (per-file source versions) |
-| `GET` | `/api/events` | SSE event stream (browser UI) |
+| `GET` | `/api/events` | SSE event stream |
 | `GET` | `/api/version` | Cached, non-fatal update check with release notes for every newer stable GitHub release |
 | `GET` | `/api/files/{fileId}/raw` | Raw bytes for an image file |
 | `GET` | `/files/{fileId}` | Served HTML prototype with inspector/base injection |

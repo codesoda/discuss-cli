@@ -59,8 +59,8 @@ use drafts::{
 };
 use files::{MAX_HTML_BYTES, get_html_asset, get_html_file, post_api_files};
 use pages::{
-    get_api_events, get_api_file_raw, get_api_state, get_api_version, get_discuss_inspect_js,
-    get_mermaid_js, get_mermaid_shim_js, get_root, post_api_heartbeat,
+    get_api_events, get_api_file_raw, get_api_state, get_api_version, get_api_ws,
+    get_discuss_inspect_js, get_mermaid_js, get_mermaid_shim_js, get_root,
 };
 use pr::{
     delete_api_pr_file_viewed, get_api_pr_draft, post_api_pr_cancel, post_api_pr_confirm,
@@ -241,7 +241,7 @@ fn build_router(app_state: AppState) -> Router {
         .route("/api/files/{id}/raw", get(get_api_file_raw))
         .route("/api/files/{id}/blocks", get(get_api_file_blocks))
         .route("/api/events", get(get_api_events))
-        .route("/api/heartbeat", post(post_api_heartbeat))
+        .route("/api/ws", get(get_api_ws))
         .route("/api/prefs", post(post_api_prefs))
         .route(
             "/api/drafts/new-thread",
@@ -379,20 +379,7 @@ async fn reject_cross_origin_mutations(request: Request<Body>, next: Next) -> Re
         return next.run(request).await;
     }
 
-    let headers = request.headers();
-    let origin = headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|value| value.to_str().ok());
-    let browser_request = headers.contains_key("sec-fetch-site");
-    let expected_origin = headers
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .and_then(loopback_origin_from_host);
-    let allowed = match origin {
-        Some(origin) => expected_origin.as_deref() == Some(origin),
-        None => !browser_request,
-    };
-    if !allowed {
+    if !request_origin_allowed(request.headers()) {
         return api_error_response(
             StatusCode::FORBIDDEN,
             "cross_origin_request",
@@ -401,6 +388,25 @@ async fn reject_cross_origin_mutations(request: Request<Body>, next: Next) -> Re
     }
 
     next.run(request).await
+}
+
+/// Whether a request comes from the Discuss UI's own origin. A browser
+/// request must carry an `Origin` equal to the loopback origin in `Host`;
+/// clients that send neither `Origin` nor `Sec-Fetch-Site` (agents, curl) are
+/// not browsers and are allowed.
+pub(super) fn request_origin_allowed(headers: &axum::http::HeaderMap) -> bool {
+    let origin = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    let browser_request = headers.contains_key("sec-fetch-site");
+    let expected_origin = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(loopback_origin_from_host);
+    match origin {
+        Some(origin) => expected_origin.as_deref() == Some(origin),
+        None => !browser_request,
+    }
 }
 
 fn loopback_origin_from_host(host: &str) -> Option<String> {

@@ -1,5 +1,5 @@
 // Run: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node --test tests/browser/sse-recovery.mjs
-// Exercises the bundled page and real API/SSE transport, not extracted handlers.
+// Exercises the bundled page and real API/WebSocket transport, not extracted handlers.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -80,8 +80,8 @@ async function browserPage(browser, url) {
   const context = await browser.newContext();
   await context.addInitScript(() => {
     window.__streams = [];
-    const Original = window.EventSource;
-    window.EventSource = class extends Original {
+    const Original = window.WebSocket;
+    window.WebSocket = class extends Original {
       constructor(...args) { super(...args); window.__streams.push(this); }
     };
   });
@@ -89,6 +89,27 @@ async function browserPage(browser, url) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   return { context, page, errors, url };
+}
+
+// Chromium's offline emulation leaves an open WebSocket connected, so the
+// test owns the link: `drop()` closes it and refuses new connections until
+// `restore()`.
+async function controllableSocket(page) {
+  let online = true;
+  const open = new Set();
+  await page.routeWebSocket('**/api/ws', socket => {
+    if (!online) { socket.close(); return; }
+    const server = socket.connectToServer();
+    open.add({ socket, server });
+  });
+  return {
+    drop() {
+      online = false;
+      for (const { socket, server } of open) { socket.close(); server.close(); }
+      open.clear();
+    },
+    restore() { online = true; },
+  };
 }
 
 test('initial snapshot-to-subscription gap recovers an agent take without reload', async () => {
@@ -101,13 +122,13 @@ test('initial snapshot-to-subscription gap recovers an agent take without reload
     const gate = new Promise(resolve => { release = resolve; });
     let intercepted;
     const hit = new Promise(resolve => { intercepted = resolve; });
-    await page.route('**/api/events?client=page', async route => {
+    await page.routeWebSocket('**/api/ws', async socket => {
       intercepted();
       await gate;
-      await route.continue();
+      socket.connectToServer();
     });
     const navigation = page.goto(s.url);
-    await hit; // Server-rendered seed predates this mutation; no SSE subscriber yet.
+    await hit; // Server-rendered seed predates this mutation; no socket subscriber yet.
     const text = 'Agent take saved during initial subscription gap';
     await s.api('POST', `/api/threads/${id}/takes`, { text });
     release();
@@ -122,7 +143,8 @@ for (const mode of ['ordinary', 'pr']) {
     const s = await session(mode);
     const browser = await launchBrowser();
     try {
-      const { page, context, errors } = await browserPage(browser, s.url);
+      const { page, errors } = await browserPage(browser, s.url);
+      const link = await controllableSocket(page);
       await page.goto(s.url);
       const id = await s.thread(page);
       if (mode === 'pr') {
@@ -131,17 +153,19 @@ for (const mode of ['ordinary', 'pr']) {
         await page.locator(`.file-item[data-file-id="${fileId}"]`).click();
         await page.waitForFunction(id => !!document.querySelector(`.thread[data-thread-id="${id}"]`), id);
       }
-      await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
-      await context.setOffline(true);
+      await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
+      link.drop();
+      await page.waitForFunction(() => window.__streams.at(-1).readyState === WebSocket.CLOSED);
       const take = `Agent take while ${mode} stream was disconnected`;
       const reply = `Reply while ${mode} stream was disconnected`;
       await s.api('POST', `/api/threads/${id}/takes`, { text: take });
       await s.api('POST', `/api/threads/${id}/replies`, { text: reply });
-      await context.setOffline(false);
+      link.restore();
       await visibleTake(page, id, take);
       await page.waitForFunction(({ id, reply }) =>
         [...document.querySelectorAll(`.thread[data-thread-id="${id}"] .user-comment`)]
           .some(item => item.dataset.kind === 'reply' && item.textContent.includes(reply)), { id, reply });
+      assert.ok(await page.evaluate(() => window.__streams.length) > 1, 'page opened a new socket');
       assert.deepEqual(errors, []);
     } finally { await browser.close(); s.close(); }
   });
@@ -155,7 +179,7 @@ test('snapshot overtaken by resolution and draft clear does not resurrect stale 
     await s.api('POST', '/api/drafts/followup', { threadId: id, text: 'Old server draft' });
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     // Capture the old snapshot, but hold its delivery while newer events arrive.
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -173,7 +197,7 @@ test('snapshot overtaken by resolution and draft clear does not resurrect stale 
     // Deliver the same named invalidation as a lag signal over the live stream.
     // The production stream.sync handler drives the reconciliation.
     await page.evaluate(() => window.__streams.at(-1).dispatchEvent(
-      new MessageEvent('stream.sync', { data: '{}' })));
+      new MessageEvent('message', { data: '{"kind":"stream.sync","payload":{}}' })));
     await hit;
     await s.api('POST', `/api/threads/${id}/resolve`, { decision: 'Fixed', resolvedBy: 'agent' });
     await s.api('DELETE', '/api/drafts/followup', { threadId: id });
@@ -194,7 +218,7 @@ test('remote draft clear overtakes held successful save response without resurre
     const id = await s.thread();
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
     const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
     let releaseSave;
@@ -236,7 +260,7 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
     const second = await s.thread();
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
     const firstThread = page.locator(`.thread[data-thread-id="${first}"]`);
     const secondThread = page.locator(`.thread[data-thread-id="${second}"]`);
@@ -267,7 +291,7 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
       await snapshotGate; await route.fulfill({ response });
     });
     await page.evaluate(() => window.__streams.at(-1).dispatchEvent(
-      new MessageEvent('stream.sync', { data: '{}' })));
+      new MessageEvent('message', { data: '{"kind":"stream.sync","payload":{}}' })));
     await snapshotRequest;
 
     let replyHit;
@@ -328,14 +352,14 @@ test('take adopted from a reconciliation snapshot clears activity and shows its 
     const id = await s.thread();
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await s.api('POST', `/api/threads/${id}/activity`, { status: 'replying' });
     const thread = page.locator(`.thread[data-thread-id="${id}"]`);
     await thread.locator('.thread-activity').waitFor({ state: 'attached' });
     assert.equal(await thread.evaluate(el => el.classList.contains('open')), false);
     const text = 'Take captured by the reconciliation snapshot';
     // Commit the take while the reconciliation fetch is in flight, so the
-    // snapshot contains it and its buffered SSE event is discarded as stale.
+    // snapshot contains it and its buffered socket event is discarded as stale.
     let routed = false;
     await page.route('**/api/state', async route => {
       if (routed) return route.continue();
@@ -344,7 +368,7 @@ test('take adopted from a reconciliation snapshot clears activity and shows its 
       await route.fulfill({ response: await route.fetch() });
     });
     await page.evaluate(() => window.__streams.at(-1).dispatchEvent(
-      new MessageEvent('stream.sync', { data: '{}' })));
+      new MessageEvent('message', { data: '{"kind":"stream.sync","payload":{}}' })));
     await page.locator('#toast-host .toast').filter({ hasText: text }).waitFor();
     await thread.locator('.thread-activity').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#toast-host .toast').count(), 1);
@@ -360,7 +384,7 @@ test('typing a draft does not re-read state or rebuild the focused textarea', as
     const id = await s.thread();
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
     let stateReads = 0;
     page.on('request', request => { if (new URL(request.url()).pathname === '/api/state') stateReads++; });
@@ -388,7 +412,7 @@ test('remote draft matching an earlier local value is not mistaken for our echo'
     const id = await s.thread();
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
-    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === EventSource.OPEN);
+    await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
     const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
     const serverDraft = async () => (await s.api('GET', '/api/state')).drafts.followup[id]?.text;

@@ -6,10 +6,10 @@
 ## Install
 
 Pre-built binary:
-  curl -sSf https://raw.githubusercontent.com/chrisraethke/discuss-cli/main/install.sh | sh
+  curl -sSf https://raw.githubusercontent.com/codesoda/discuss-cli/main/install.sh | sh
 
 From a clone (requires Rust):
-  git clone https://github.com/chrisraethke/discuss-cli.git
+  git clone https://github.com/codesoda/discuss-cli.git
   cd discuss-cli
   sh install.sh
 

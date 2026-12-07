@@ -745,14 +745,6 @@ impl AppState {
         self.shutdown.subscribe()
     }
 
-    pub fn last_heartbeat_at(&self) -> std::result::Result<Instant, String> {
-        self.activity.last_heartbeat_at()
-    }
-
-    pub(super) fn record_heartbeat(&self) -> std::result::Result<Instant, String> {
-        self.activity.record_heartbeat()
-    }
-
     pub(super) fn record_mutation(&self) {
         if let Err(error) = self.activity.record_mutation() {
             tracing::warn!(error, "failed to update last mutation timestamp");
@@ -865,7 +857,6 @@ pub(super) struct ActivityTracker {
 
 #[derive(Debug)]
 pub(super) struct ActivityState {
-    last_heartbeat_at: Instant,
     last_mutation_at: Instant,
     last_page_change_at: Instant,
     open_pages: usize,
@@ -889,31 +880,12 @@ impl ActivityTracker {
 
         Self {
             inner: Arc::new(Mutex::new(ActivityState {
-                last_heartbeat_at: now,
                 last_mutation_at: now,
                 last_page_change_at: now,
                 open_pages: 0,
                 last_idle_emit_at: None,
             })),
         }
-    }
-
-    pub(super) fn last_heartbeat_at(&self) -> std::result::Result<Instant, String> {
-        self.inner
-            .lock()
-            .map(|state| state.last_heartbeat_at)
-            .map_err(|_| "activity lock poisoned".to_string())
-    }
-
-    pub(super) fn record_heartbeat(&self) -> std::result::Result<Instant, String> {
-        self.inner
-            .lock()
-            .map(|mut state| {
-                let now = Instant::now();
-                state.last_heartbeat_at = now;
-                now
-            })
-            .map_err(|_| "activity lock poisoned".to_string())
     }
 
     pub(super) fn record_mutation(&self) -> std::result::Result<Instant, String> {
@@ -958,15 +930,12 @@ impl ActivityTracker {
             .inner
             .lock()
             .map_err(|_| "activity lock poisoned".to_string())?;
-        // An open review page is not idle, even when its tab throttles heartbeats.
+        // An open review page is not idle.
         if state.open_pages > 0 {
             return Ok(None);
         }
 
-        let last_activity_at = state
-            .last_heartbeat_at
-            .max(state.last_mutation_at)
-            .max(state.last_page_change_at);
+        let last_activity_at = state.last_mutation_at.max(state.last_page_change_at);
         let idle_for = now.saturating_duration_since(last_activity_at);
 
         if idle_for < idle_timeout {

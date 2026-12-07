@@ -39,7 +39,7 @@ pub const DEMO_SOURCE_LABEL: &str = "demo";
 pub const DEMO_RESPONSE_DELAY: Duration = Duration::from_millis(1500);
 
 // The feature-tour GIF is embedded straight from the README asset so the two
-// can never drift apart (decision D11 in docs/plans/demo-mode.md). That
+// can never drift apart. That
 // couples the binary to a re-recordable artifact, so `demo/stitch.sh` enforces
 // DEMO_GIF_MAX_BYTES at record time and the test below re-checks it here.
 const DEMO_GIF: &[u8] = include_bytes!("../../docs/demo.gif");
