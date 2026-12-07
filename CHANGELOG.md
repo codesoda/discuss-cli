@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
 ### Added
 
 - **Review from another device** — `discuss --share plan.md` gives the session a public link such as `https://x7km2p9qr4tn.dis.run`, so you can review from a phone or another computer while `discuss` runs on a machine with no screen. `discuss` dials out to the relay at `dis.run`; it opens no inbound port. Anyone with the link can read, comment, reply, resolve, and finish the review. The session passes through `dis.run` over HTTPS and is not end-to-end encrypted. Set `share = true` in `~/.discuss/discuss.config.toml` (or `DISCUSS_SHARE=true`) to share every review from one machine, `--no-share` to keep one run local, and `relay_url` (or `DISCUSS_RELAY_URL`) to use another relay. `session.started` adds `publicUrl`; every other URL stays on loopback. Markdown, diff, and image reviews can be shared. Block editing, rewrite requests, voice notes, and held agent edits are off in a shared session, and its theme and layout changes are not saved.
