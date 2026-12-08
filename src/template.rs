@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use crate::assets;
 
 const TEMPLATE: &str = include_str!("../discuss.html");
+const PREVIEW_TEMPLATE: &str = include_str!("../assets/ui/index.html");
 const DOC_CONTENT_OPEN: &str = "<section id=\"doc-content\">";
 const DOC_CONTENT_CLOSE: &str = "</section>";
 const INITIAL_STATE_INSERT_BEFORE: &str = "<script>\n(function() {";
@@ -32,6 +35,79 @@ pub fn render_page(
     let page = inject_initial_state(&page, initial_state_json);
     let page = inject_rendered_files(&page, rendered_files_json);
     inject_mermaid_shim(&page)
+}
+
+/// Fill only markers in the precompiled shell, never text from a rendered file.
+pub(crate) fn render_preview_page(
+    rendered_markdown: &str,
+    initial_state_json: &str,
+    rendered_files_json: &str,
+    prefs_json: Option<&str>,
+) -> String {
+    let seeds = [
+        (
+            PREFS_SCRIPT_OPEN,
+            PREFS_SCRIPT_CLOSE,
+            prefs_json.map(|json| {
+                Cow::Owned(format!(
+                    "window.__DISCUSS_PREFS__ = {};",
+                    js_safe_json(json)
+                ))
+            }),
+        ),
+        (
+            INITIAL_STATE_SCRIPT_OPEN,
+            INITIAL_STATE_SCRIPT_CLOSE,
+            Some(Cow::Owned(format!(
+                "window.__DISCUSS_INITIAL_STATE__ = {};",
+                js_safe_json(initial_state_json)
+            ))),
+        ),
+        (
+            RENDERED_FILES_SCRIPT_OPEN,
+            RENDERED_FILES_SCRIPT_CLOSE,
+            Some(Cow::Owned(format!(
+                "window.__DISCUSS_RENDERED_FILES__ = {};",
+                js_safe_json(rendered_files_json)
+            ))),
+        ),
+        (
+            MERMAID_SHIM_SCRIPT_OPEN,
+            MERMAID_SHIM_SCRIPT_CLOSE,
+            Some(Cow::Borrowed(assets::mermaid_shim_js())),
+        ),
+        (
+            DOC_CONTENT_OPEN,
+            DOC_CONTENT_CLOSE,
+            Some(Cow::Borrowed(rendered_markdown)),
+        ),
+    ];
+    let mut html = String::with_capacity(
+        PREVIEW_TEMPLATE.len()
+            + seeds
+                .iter()
+                .map(|(_, _, body)| body.as_ref().map_or(0, |text| text.len()))
+                .sum::<usize>(),
+    );
+    let mut template = PREVIEW_TEMPLATE;
+    for (open, close, body) in seeds {
+        let (before, after_open) = template
+            .split_once(open)
+            .expect("precompiled shell must contain the next injection marker");
+        template = after_open
+            .strip_prefix(close)
+            .expect("precompiled shell injection markers must be empty");
+        html.push_str(before);
+        if let Some(body) = body {
+            html.push_str(open);
+            html.push('\n');
+            html.push_str(&body);
+            html.push('\n');
+            html.push_str(close);
+        }
+    }
+    html.push_str(template);
+    html
 }
 
 /// Demo sessions must not initiate public fetches. Removing the external
@@ -189,6 +265,31 @@ mod tests {
             RENDERED_FILES_SCRIPT_CLOSE,
         );
         without_injected_script(&html, MERMAID_SHIM_SCRIPT_OPEN, MERMAID_SHIM_SCRIPT_CLOSE)
+    }
+
+    #[test]
+    fn preview_injects_escaped_seeds_before_boot_and_preserves_anchor_markup() {
+        let rendered = r#"<p data-anchor-idx="1">Ready</p>"#;
+        let state = "{\"text\": \"</script>\u{2028}\u{2029}\"}";
+        let page = render_preview_page(rendered, state, "[]", Some(r#"{"theme":"dark"}"#));
+        assert_eq!(doc_content_inner(&page).trim(), rendered);
+        assert!(page.contains(
+            r#"window.__DISCUSS_INITIAL_STATE__ = {"text": "\u003c/script>\u2028\u2029"};"#
+        ));
+        for (first, second) in [
+            (PREFS_SCRIPT_OPEN, THEME_BOOTSTRAP_SCRIPT_OPEN),
+            (INITIAL_STATE_SCRIPT_OPEN, RENDERED_FILES_SCRIPT_OPEN),
+            (RENDERED_FILES_SCRIPT_OPEN, MERMAID_SHIM_SCRIPT_OPEN),
+            (MERMAID_SHIM_SCRIPT_OPEN, DOC_CONTENT_OPEN),
+            (DOC_CONTENT_OPEN, "<script type=\"module\""),
+        ] {
+            assert!(
+                page.find(first).unwrap() < page.find(second).unwrap(),
+                "{first} must precede {second}"
+            );
+        }
+        assert!(page.contains("<!-- LICENSE.siteplane-ui\nSiteplane UI License"));
+        assert!(!render_preview_page(rendered, state, "[]", None).contains(PREFS_SCRIPT_OPEN));
     }
 
     #[test]

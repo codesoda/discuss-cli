@@ -48,7 +48,15 @@ jobs:
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
-          node-version: 22
+          node-version-file: web/.node-version
+
+      - name: frontend checks and embedded bundle drift
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --prefix web
+          npm --prefix web run check:siteplane
+          npm --prefix web run check:drift
+          node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs
 
       - name: browser helper regressions
         if: runner.os == 'Linux'
@@ -66,6 +74,14 @@ jobs:
           npm ci --prefix evals/performance
           evals/performance/node_modules/.bin/playwright install --with-deps chromium
           PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test tests/browser/file-tree-guides.mjs tests/browser/thread-selection-quotes-e2e.mjs
+
+      - name: review UI preview browser regressions
+        if: runner.os == 'Linux'
+        run: PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test web/tests/markdown-anchors.test.mjs tests/browser/review-ui-assets.mjs
+
+      - name: shared review UI browser regressions (loopback)
+        if: runner.os == 'Linux'
+        run: DISCUSS_SHARED_BROWSER=1 PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" cargo test --test relay shared_browser -- --nocapture
 
       - name: SSE recovery browser regressions
         if: runner.os == 'Linux'
