@@ -5244,6 +5244,7 @@
   }
 
   // A live website pane has no file content, so it has nothing to download.
+  // The wrapper markup comes from render_file_html in src/server/pages.rs.
   function isLiveFile(fileId = activeFileId) {
     return isHtmlFile(fileId)
       && (renderedFileHtml.get(String(fileId)) || '').startsWith('<div class="html-review live-review"');
