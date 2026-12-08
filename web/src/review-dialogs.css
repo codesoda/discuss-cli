@@ -1,0 +1,13 @@
+.review-dialog .review-dialog-fields { display: grid; gap: 10px; }
+.review-dialog-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.review-dialog select { font: inherit; color: inherit; border: 1px solid var(--sp-rw-border-subtle); border-radius: 5px; padding: 6px 8px; }
+.review-dialog input[type='checkbox'] { inline-size: 1rem; block-size: 1rem; }
+.review-dialog textarea { resize: vertical; }
+.review-dialog .review-verdict-actions { flex-wrap: wrap; }
+@media (max-width: 1023px), (pointer: coarse) {
+  .review-dialog :is(button, select, input[type='checkbox']) { min-block-size: 44px; }
+  .review-dialog input[type='checkbox'] { min-inline-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-dialog { transition-duration: 0s; }
+}

@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State as AxumState};
 use axum::http::header;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -24,8 +24,11 @@ use super::{
     ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL, cross_origin_error, request_origin_allowed,
 };
 
-pub(super) async fn get_root(AxumState(app_state): AxumState<AppState>) -> Response {
-    match render_root_page(&app_state) {
+pub(super) async fn get_root(AxumState(app_state): AxumState<AppState>, uri: Uri) -> Response {
+    let preview_requested = uri
+        .query()
+        .is_some_and(|query| query.split('&').any(|field| field == "ui=next"));
+    match render_root_page(&app_state, preview_requested) {
         Ok(page) => (
             StatusCode::OK,
             [
@@ -39,7 +42,10 @@ pub(super) async fn get_root(AxumState(app_state): AxumState<AppState>) -> Respo
     }
 }
 
-fn render_root_page(app_state: &AppState) -> std::result::Result<String, String> {
+fn render_root_page(
+    app_state: &AppState,
+    preview_requested: bool,
+) -> std::result::Result<String, String> {
     let snapshot = app_state.snapshot_with_files()?;
     let mut seed = serde_json::to_value(&snapshot)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
@@ -84,7 +90,22 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
         )
     };
 
-    let page = template::render_page(
+    // Temporary rollout path. Keep other modes and the default URL on the
+    // established shell until their behavior has been ported and checked.
+    let preview = preview_requested
+        && !app_state.is_offline_demo()
+        && snapshot.pr_session.is_none()
+        && !source.files.is_empty()
+        && source
+            .files
+            .iter()
+            .all(|file| file.kind == FileKind::Markdown);
+    let render_shell = if preview {
+        template::render_preview_page
+    } else {
+        template::render_page
+    };
+    let page = render_shell(
         &first_file_html,
         &initial_state_json,
         &rendered_files_json,

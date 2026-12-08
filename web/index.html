@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Discuss review</title>
+    <script id="discuss-prefs"></script>
+    <script id="discuss-theme-bootstrap">
+      (() => {
+        const mode = window.__DISCUSS_PREFS__?.theme ?? 'system';
+        const dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      })();
+    </script>
+  </head>
+  <body>
+    <script id="discuss-initial-state"></script>
+    <script id="discuss-rendered-files"></script>
+    <script id="discuss-mermaid-shim"></script>
+    <section id="doc-content"></section>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

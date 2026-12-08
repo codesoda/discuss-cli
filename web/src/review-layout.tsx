@@ -1,0 +1,253 @@
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Button } from './siteplane/components/button';
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from './siteplane/components/menu';
+import { Sheet, SheetPopup, SheetTitle } from './siteplane/components/sheet';
+import './review-layout.css';
+
+export type ReviewFile = { id: string; path: string; openThreadCount: number; viewed?: boolean };
+export type ReviewPanel = 'files' | 'threads' | null;
+export type ReviewLayoutHandle = { openPanel(panel: Exclude<ReviewPanel, null>): void; closePanel(): void };
+export type ReviewLayoutProps = {
+  files: ReviewFile[];
+  activeFileId: string | null;
+  onSelectFile(id: string): void;
+  document: ReactNode;
+  threads: ReactNode;
+  composer: ReactNode;
+  onFinish(): void;
+  finishing: boolean;
+  verdictRequired: boolean;
+  complete: boolean;
+  filesCollapsed: boolean;
+  onFilesCollapsedChange(collapsed: boolean): void;
+  threadPaneWidth?: number;
+  onThreadPaneWidthChange(width: number): void;
+  onOpenSettings(): void;
+  theme: 'light' | 'dark' | 'system';
+  onThemeChange?(theme: 'light' | 'dark' | 'system'): void;
+  toolbar?: ReactNode;
+  panel?: ReviewPanel;
+  onPanelChange?(panel: ReviewPanel): void;
+};
+
+export const NARROW_REVIEW_QUERY = '(max-width: 1023px)';
+const isAbsolute = (path: string) => /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+const clampFiles = (width: number) => Math.max(160, Math.min(480, width));
+const clampThreads = (width: number) => Math.max(220, Math.min(600, width));
+
+type TreeNode = { name: string; path: string; children: Map<string, TreeNode>; file?: ReviewFile; count: number };
+function fileTree(files: ReviewFile[]) {
+  const root: TreeNode = { name: '', path: '', children: new Map(), count: 0 };
+  for (const file of files) {
+    let node = root;
+    const parts = isAbsolute(file.path) ? [file.path] : file.path.split('/').filter(Boolean);
+    for (const part of parts.length ? parts : ['(unnamed)']) {
+      const path = node.path ? `${node.path}/${part}` : part;
+      if (!node.children.has(part)) node.children.set(part, { name: part, path, children: new Map(), count: 0 });
+      node = node.children.get(part)!;
+      node.count += file.openThreadCount;
+    }
+    node.file = file;
+  }
+  return root;
+}
+
+export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(function ReviewLayout({
+  files, activeFileId, onSelectFile, document: documentSlot, threads, composer, onFinish,
+  finishing, verdictRequired, complete, filesCollapsed: rail, onFilesCollapsedChange,
+  threadPaneWidth, onThreadPaneWidthChange, onOpenSettings, theme, onThemeChange, toolbar, panel, onPanelChange,
+}, ref) {
+  const [internalPanel, setInternalPanel] = useState<ReviewPanel>(null);
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW_REVIEW_QUERY).matches);
+  const [fileWidth, setFileWidth] = useState(236);
+  const [threadWidth, setThreadWidth] = useState(() => clampThreads(threadPaneWidth ?? 340));
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [threadHost, setThreadHost] = useState<HTMLElement | null>(null);
+  const resize = useRef<{ pane: 'files' | 'threads'; x: number; width: number } | null>(null);
+  const filesTrigger = useRef<HTMLButtonElement>(null);
+  const threadsTrigger = useRef<HTMLButtonElement>(null);
+  const filesClose = useRef<HTMLButtonElement>(null);
+  const threadsClose = useRef<HTMLButtonElement>(null);
+  const layout = useRef<HTMLDivElement>(null);
+  const selectedPanel = panel === undefined ? internalPanel : panel;
+  const returnFromPanel = (trigger: HTMLButtonElement | null) =>
+    layout.current?.querySelector<HTMLElement>('.review-composer textarea:not(:disabled)') ?? trigger;
+  const changePanel = (next: ReviewPanel) => {
+    if (panel === undefined) setInternalPanel(next);
+    onPanelChange?.(next);
+  };
+  useImperativeHandle(ref, () => ({ openPanel: changePanel, closePanel: () => changePanel(null) }));
+  useEffect(() => {
+    const query = matchMedia(NARROW_REVIEW_QUERY);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      // A smaller visual viewport can be caused by pinch zoom, not a keyboard.
+      const offset = viewport.scale <= 1.01 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      layout.current?.style.setProperty('--review-keyboard-offset', `${offset}px`);
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+    };
+  }, []);
+  // An active file is never hidden behind a closed ancestor.
+  useEffect(() => {
+    const path = files.find(file => file.id === activeFileId)?.path;
+    if (!path || isAbsolute(path)) return;
+    const ancestors = path.split('/').filter(Boolean).slice(0, -1);
+    setCollapsed(previous => {
+      if (!ancestors.some((_, i) => previous.has(ancestors.slice(0, i + 1).join('/')))) return previous;
+      const next = new Set(previous);
+      ancestors.forEach((_, i) => next.delete(ancestors.slice(0, i + 1).join('/')));
+      return next;
+    });
+  }, [activeFileId, files]);
+  const tree = useMemo(() => fileTree(files), [files]);
+  const activeFile = files.find(file => file.id === activeFileId);
+  const chooseFile = (id: string) => { onSelectFile(id); changePanel(null); };
+  const toggleFolder = (path: string) => setCollapsed(previous => {
+    if (activeFile?.path.startsWith(`${path}/`)) return previous;
+    const next = new Set(previous);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return next;
+  });
+  function renderNodes(node: TreeNode, depth = 0): ReactNode {
+    return [...node.children.values()].sort((a, b) => Number(!a.file) - Number(!b.file) || a.name.localeCompare(b.name)).map(child => {
+      const folder = child.children.size > 0 && !child.file;
+      const hidden = collapsed.has(child.path);
+      return <li key={child.path}>
+        {folder ? <button type="button" className="review-tree-row" style={{ paddingInlineStart: 12 + depth * 16 }}
+          aria-expanded={!hidden} aria-label={`${hidden ? 'Expand' : 'Collapse'} ${child.path}`}
+          title={child.path} onClick={() => toggleFolder(child.path)}>
+          <span aria-hidden="true">{hidden ? '▸' : '▾'}</span><span className="review-tree-name">{child.name}</span>
+          {child.count > 0 && <span className="review-tree-count" aria-label={`${child.count} open threads`}>{child.count}</span>}
+        </button> : <button type="button" className="review-tree-row" style={{ paddingInlineStart: 12 + depth * 16 }}
+          aria-current={child.file?.id === activeFileId ? 'page' : undefined} title={child.path}
+          aria-label={`${child.path}${child.count ? `, ${child.count} open threads` : ''}`}
+          onClick={() => chooseFile(child.file!.id)}>
+          <span aria-hidden="true">▤</span>
+          <span className="review-tree-name">{basename(child.name)}
+            {isAbsolute(child.name) && <small className="review-tree-path">{child.name.slice(0, -basename(child.name).length - 1)}</small>}
+          </span>
+          {child.count > 0 && <span className="review-tree-count" aria-hidden="true">{child.count}</span>}
+        </button>}
+        {folder && !hidden && <ul>{renderNodes(child, depth + 1)}</ul>}
+      </li>;
+    });
+  }
+  const filesContent = <nav aria-label="Files" className="review-tree"><ul>{renderNodes(tree)}</ul></nav>;
+  const single = files.length < 2;
+  const finishLabel = complete ? 'Finished ✓' : finishing ? 'Sending…' : narrow ? 'Done' : verdictRequired ? 'Finish review…' : 'Finish review';
+  function setPaneWidth(pane: 'files' | 'threads', width: number) {
+    if (pane === 'files') setFileWidth(clampFiles(width));
+    else setThreadWidth(clampThreads(width));
+  }
+  function separator(pane: 'files' | 'threads') {
+    const filePane = pane === 'files';
+    const width = filePane ? fileWidth : threadWidth;
+    return <div className={`review-separator review-separator-${pane}`} role="separator"
+      aria-label={`Resize ${pane} pane`} aria-orientation="vertical" aria-valuemin={filePane ? 160 : 220}
+      aria-valuemax={filePane ? 480 : 600} aria-valuenow={width} tabIndex={complete ? -1 : 0}
+      onKeyDown={event => {
+        if (complete || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+        event.preventDefault();
+        const next = width + (event.key === 'ArrowLeft' ? -16 : 16) * (filePane ? 1 : -1);
+        setPaneWidth(pane, next);
+        if (!filePane) onThreadPaneWidthChange(clampThreads(next));
+      }}
+      onPointerDown={event => {
+        if (complete) return;
+        resize.current = { pane, x: event.clientX, width };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        const start = resize.current;
+        if (start?.pane === pane) setPaneWidth(pane, start.width + (event.clientX - start.x) * (filePane ? 1 : -1));
+      }}
+      onPointerUp={event => {
+        const start = resize.current;
+        resize.current = null;
+        if (!start || start.pane !== pane) return;
+        const next = start.width + (event.clientX - start.x) * (filePane ? 1 : -1);
+        setPaneWidth(pane, next);
+        if (!filePane && next !== start.width) onThreadPaneWidthChange(clampThreads(next));
+      }}
+      onPointerCancel={() => { resize.current = null; }} />;
+  }
+  return <div ref={layout} className={`review-layout${composer ? ' has-composer' : ''}`} style={{
+    '--review-files-width': single ? '0px' : rail ? '48px' : `${fileWidth}px`,
+    '--review-thread-width': `${threadWidth}px`,
+  } as CSSProperties}>
+    <header className="review-header">
+      <div className="review-brand">
+        <strong>Discuss</strong>
+        <a href="https://github.com/codesoda/discuss-cli" target="_blank" rel="noreferrer" aria-label="View source on GitHub" title="View source on GitHub">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.5.06-.5.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.13 0 0 .67-.21 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.11.16 1.93.08 2.13.51.56.82 1.28.82 2.15 0 3.08-1.88 3.76-3.67 3.95.29.25.54.74.54 1.49l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>
+        </a>
+        <Button type="button" variant="ghost" size="sm" aria-label="Settings" title="Settings" onClick={onOpenSettings}>⚙</Button>
+      </div>
+      <span className="review-current-file" title={activeFile?.path}>{activeFile ? basename(activeFile.path) : 'Review'}</span>
+      <div className="review-header-actions">
+        <div className="review-desktop-toolbar">{toolbar}</div>
+        {!single && <Button ref={filesTrigger} type="button" className="review-mobile-action" onClick={() => changePanel('files')} aria-label="Files" disabled={complete}>Files</Button>}
+        <Button ref={threadsTrigger} type="button" className="review-mobile-action" onClick={() => changePanel('threads')} aria-label="Threads" disabled={complete}>Threads</Button>
+        <Button id="finish-review" type="button" className="review-done" onClick={onFinish} disabled={complete || finishing}>{finishLabel}</Button>
+        <Menu>
+          <MenuTrigger render={<Button type="button" className="review-overflow" aria-label="More options" />}>More</MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={onOpenSettings}>Settings</MenuItem>
+            {onThemeChange && <>
+              <MenuItem onClick={() => onThemeChange('light')}>Light theme{theme === 'light' ? ' (selected)' : ''}</MenuItem>
+              <MenuItem onClick={() => onThemeChange('dark')}>Dark theme{theme === 'dark' ? ' (selected)' : ''}</MenuItem>
+              <MenuItem onClick={() => onThemeChange('system')}>System theme{theme === 'system' ? ' (selected)' : ''}</MenuItem>
+            </>}
+          </MenuPopup>
+        </Menu>
+      </div>
+    </header>
+    {complete && <div id="done-banner" role="status" className="review-complete"><strong>Review complete</strong> · You can close this tab.</div>}
+    <div className="review-panes" inert={complete}>
+      {!single && <aside className="review-files-pane" aria-label="Files">
+        <div className="review-files-header">
+          {!rail && <h2>Files ({files.length})</h2>}
+          <Button type="button" variant="outline" size="sm" className="review-rail-toggle" aria-label={rail ? 'Expand files' : 'Collapse files'} aria-expanded={!rail}
+            disabled={complete} onClick={() => onFilesCollapsedChange(!rail)}>{rail ? '»' : '«'}</Button>
+        </div>
+        {!rail && filesContent}
+        {rail && <nav aria-label="Files">{files.map(file => <button key={file.id} type="button" className="review-rail-file"
+          title={file.path} aria-label={file.path} aria-current={file.id === activeFileId ? 'page' : undefined}
+          disabled={complete} onClick={() => chooseFile(file.id)}>▤{file.openThreadCount > 0 && <small>{file.openThreadCount}</small>}</button>)}</nav>}
+      </aside>}
+      {!single && !rail && separator('files')}
+      <main className="review-reading" aria-label="Document">{documentSlot}</main>
+      {separator('threads')}
+      <aside className="review-threads-host" ref={setThreadHost} aria-label="Threads" />
+    </div>
+    <div className="review-composer" aria-label="Comment composer">{composer}</div>
+    <Sheet open={narrow && selectedPanel === 'files'} onOpenChange={open => { if (!open) changePanel(null); }}>
+      <SheetPopup side="left" className="review-mobile-sheet" showCloseButton={false} initialFocus={filesClose}
+        finalFocus={() => returnFromPanel(filesTrigger.current)}>
+        <div className="review-sheet-heading"><SheetTitle>Files</SheetTitle><Button ref={filesClose} type="button" onClick={() => changePanel(null)} aria-label="Close Files">Close</Button></div>
+        {filesContent}
+      </SheetPopup>
+    </Sheet>
+    {threadHost && <Sheet open={!narrow || selectedPanel === 'threads'} modal={narrow} onOpenChange={open => { if (!open && narrow) changePanel(null); }}>
+      <SheetPopup side="right" className="review-threads-sheet" showCloseButton={false} initialFocus={narrow ? threadsClose : false}
+        finalFocus={narrow ? () => returnFromPanel(threadsTrigger.current) : false} portalProps={{ container: threadHost, keepMounted: true }}>
+        <div className="review-sheet-heading"><SheetTitle>Threads</SheetTitle><Button ref={threadsClose} type="button" className="review-mobile-action" onClick={() => changePanel(null)} aria-label="Close Threads">Close</Button></div>
+        <div className="review-threads-content">{threads}</div>
+      </SheetPopup>
+    </Sheet>}
+  </div>;
+});

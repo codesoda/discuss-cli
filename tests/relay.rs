@@ -4,14 +4,18 @@
 //! then the test plays the relay's part: it sends request frames down the
 //! socket and reads the response frames and events that come back.
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::body::{Body, Bytes};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,10 +23,12 @@ use discuss::relay::register;
 use discuss::state::State as ReviewState;
 use discuss::{AppState, DiscussError, EventBus, EventEmitter, serve_with_ready};
 use discuss_relay_protocol::frame::{RequestFrame, ResponseFrame};
-use discuss_relay_protocol::{CliMessage, RequestHead};
+use discuss_relay_protocol::{CliMessage, MAX_RESPONSE_BODY_BYTES, RequestHead};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::process::Command;
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 
 const SESSION_ID: &str = "x7km2p9qr4tn";
@@ -35,6 +41,7 @@ struct FakeRelay {
     /// What `POST /v1/sessions` answers with instead of a session.
     refuse_with: Option<(StatusCode, Value)>,
     sockets: mpsc::UnboundedSender<WebSocket>,
+    viewer: Option<Viewer>,
 }
 
 struct Relay {
@@ -43,8 +50,36 @@ struct Relay {
     sockets: mpsc::UnboundedReceiver<WebSocket>,
 }
 
+#[derive(Clone)]
+struct Viewer {
+    requests: mpsc::UnboundedSender<ViewerRequest>,
+    events: broadcast::Sender<ViewerEvent>,
+}
+
+struct ViewerRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    reply: oneshot::Sender<Reply>,
+}
+
+#[derive(Clone)]
+enum ViewerEvent {
+    Message(String),
+    Reconnect,
+    Done,
+}
+
 impl Relay {
     async fn start(refuse_with: Option<(StatusCode, Value)>) -> Self {
+        Self::start_with_viewer(refuse_with, None).await
+    }
+
+    async fn start_with_viewer(
+        refuse_with: Option<(StatusCode, Value)>,
+        viewer: Option<Viewer>,
+    ) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("bind fake relay");
@@ -53,10 +88,14 @@ impl Relay {
         let app = Router::new()
             .route("/v1/sessions", post(create_session))
             .route("/v1/sessions/{id}/publish", get(publish))
+            .route("/api/ws", get(viewer_socket))
+            .route("/__fixture/reconnect", post(reconnect_viewers))
+            .fallback(viewer_request)
             .with_state(FakeRelay {
                 port,
                 refuse_with,
                 sockets: sockets_tx,
+                viewer: viewer.clone(),
             });
         tokio::spawn(async move {
             axum::serve(listener, app).await.expect("fake relay serves");
@@ -118,6 +157,101 @@ async fn publish(
     })
 }
 
+// These three routes exist only in this loopback test relay. The CLI still
+// applies its real shared-route allowlist and response-size guard.
+async fn viewer_request(
+    State(relay): State<FakeRelay>,
+    method: axum::http::Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(viewer) = relay.viewer else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let request = ViewerRequest {
+        method: method.to_string(),
+        path: uri.to_string(),
+        headers: headers
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+            })
+            .collect(),
+        body: body.to_vec(),
+        reply: reply_tx,
+    };
+    if viewer.requests.send(request).is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let Ok(Ok(reply)) = timeout(Duration::from_secs(15), reply_rx).await else {
+        return StatusCode::GATEWAY_TIMEOUT.into_response();
+    };
+    let mut response = Response::builder().status(reply.status);
+    for (name, value) in reply.headers {
+        if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::try_from(value)) {
+            response = response.header(name, value);
+        }
+    }
+    response
+        .body(Body::from(reply.body))
+        .expect("viewer response")
+}
+
+async fn reconnect_viewers(State(relay): State<FakeRelay>) -> StatusCode {
+    let Some(viewer) = relay.viewer else {
+        return StatusCode::NOT_FOUND;
+    };
+    let _ = viewer.events.send(ViewerEvent::Reconnect);
+    StatusCode::NO_CONTENT
+}
+
+async fn viewer_socket(State(relay): State<FakeRelay>, upgrade: WebSocketUpgrade) -> Response {
+    let Some(viewer) = relay.viewer else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    upgrade.on_upgrade(move |mut socket| async move {
+        let mut events = viewer.events.subscribe();
+        // Allow a viewer to reconcile committed state after a connection gap.
+        let sync = json!({"kind": "stream.sync", "payload": {}}).to_string();
+        if socket.send(Message::Text(sync.into())).await.is_err() {
+            return;
+        }
+        loop {
+            match events.recv().await {
+                Ok(ViewerEvent::Message(text)) => {
+                    if socket.send(Message::Text(text.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(ViewerEvent::Reconnect) => {
+                    // A transient close must not end a shared review.
+                    let _ = socket
+                        .send(Message::Close(Some(CloseFrame {
+                            code: 1012,
+                            reason: "restart".into(),
+                        })))
+                        .await;
+                    break;
+                }
+                Ok(ViewerEvent::Done) => {
+                    // Only CliMessage::Done is terminal. Local /api/ws closes
+                    // without 4410, so it cannot stand in for this relay contract.
+                    let _ = socket
+                        .send(Message::Close(Some(CloseFrame {
+                            code: 4410,
+                            reason: "session ended".into(),
+                        })))
+                        .await;
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+    })
+}
+
 /// The relay's end of the publisher socket.
 struct Publisher {
     socket: WebSocket,
@@ -138,6 +272,53 @@ impl Reply {
     }
     fn text(&self) -> String {
         String::from_utf8(self.body.clone()).expect("UTF-8 response body")
+    }
+}
+
+// The test viewer multiplexes real browser requests through the same Publisher
+// frame codec used by the ordinary relay tests, not a second JS implementation.
+async fn serve_viewers(
+    mut publisher: Publisher,
+    mut requests: mpsc::UnboundedReceiver<ViewerRequest>,
+    events: broadcast::Sender<ViewerEvent>,
+) {
+    let mut pending = HashMap::new();
+    loop {
+        tokio::select! {
+            Some(request) = requests.recv() => {
+                let id = publisher.next_id;
+                publisher.next_id += 1;
+                let frame = RequestFrame {
+                    id,
+                    head: RequestHead { method: request.method, path: request.path, headers: request.headers },
+                    body: request.body,
+                };
+                pending.insert(id, request.reply);
+                if publisher.socket.send(Message::Binary(frame.encode().into())).await.is_err() { break; }
+            }
+            incoming = publisher.socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let frame = ResponseFrame::decode(&bytes).expect("valid response frame");
+                        if let Some(reply) = pending.remove(&frame.id) {
+                            let _ = reply.send(Reply { status: frame.head.status, headers: frame.head.headers, body: frame.body });
+                        }
+                    }
+                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<CliMessage>(&text) {
+                        Ok(CliMessage::Event { kind, payload }) => {
+                            let _ = events.send(ViewerEvent::Message(json!({"kind": kind, "payload": payload}).to_string()));
+                        }
+                        Ok(CliMessage::Done) => {
+                            let _ = events.send(ViewerEvent::Done);
+                            break;
+                        }
+                        _ => {}
+                    },
+                    Some(Ok(Message::Ping(_)) | Ok(Message::Pong(_))) => {},
+                    _ => break,
+                }
+            }
+        }
     }
 }
 
@@ -768,5 +949,116 @@ async fn the_cli_announces_the_public_url_and_serves_through_the_relay() {
     assert!(
         stderr.contains("review UI/API: http://127.0.0.1:"),
         "{stderr}"
+    );
+}
+
+/// Opt in with `DISCUSS_SHARED_BROWSER=1 cargo test --test relay shared_browser -- --nocapture`.
+/// Only the Rust test starts the fake relay; Node uses Playwright as a client.
+#[tokio::test]
+async fn shared_browser_uses_the_installed_binary_and_real_bridge() {
+    if std::env::var_os("DISCUSS_SHARED_BROWSER").is_none() {
+        eprintln!("shared browser fixture skipped (set DISCUSS_SHARED_BROWSER=1)");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("fixture dir");
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).expect("isolated home");
+    let binary = dir.path().join("discuss");
+    std::fs::copy(env!("CARGO_BIN_EXE_discuss"), &binary).expect("copy built binary as installed");
+    let (requests_tx, requests_rx) = mpsc::unbounded_channel();
+    let (events, _) = broadcast::channel(64);
+    let mut relay = Relay::start_with_viewer(
+        None,
+        Some(Viewer {
+            requests: requests_tx,
+            events: events.clone(),
+        }),
+    )
+    .await;
+    // Hundreds of realistic Markdown blocks in two files exercise the actual
+    // whole seeded HTML response, not merely the smaller /api/state payload.
+    let large = (0..320).map(|i| format!("\n## Check {i}\n\nReview a deployment with several independent checks and keep this paragraph searchable. {}\n", "status ".repeat(90))).collect::<String>();
+    let first = dir.path().join("notes.md");
+    let second = dir.path().join("checklist.md");
+    std::fs::write(
+        &first,
+        format!("# First file\n\nRollout checks and notes.\n{large}"),
+    )
+    .expect("first file");
+    std::fs::write(
+        &second,
+        "# Release checklist\n\nCheck the installed binary.\n",
+    )
+    .expect("second file");
+    let mut child = Command::new(&binary)
+        .args(["--share", "--no-open", "--no-save"])
+        .arg(&first)
+        .arg(&second)
+        .current_dir(dir.path())
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("DISCUSS_RELAY_URL", &relay.url)
+        .env("PATH", "")
+        .env_remove("DISCUSS_SHARE")
+        .env_remove("DISCUSS_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn copied CLI");
+    let mut stdout = BufReader::new(child.stdout.take().expect("CLI stdout")).lines();
+    let started: Value = serde_json::from_str(
+        &timeout(Duration::from_secs(20), stdout.next_line())
+            .await
+            .expect("CLI readiness")
+            .expect("read CLI stdout")
+            .expect("session.started"),
+    )
+    .expect("session event JSON");
+    assert_eq!(started["kind"], "session.started");
+    assert_eq!(started["payload"]["publicUrl"], relay.public_origin);
+    let local = started["payload"]["url"]
+        .as_str()
+        .expect("loopback agent URL");
+    assert!(local.starts_with("http://127.0.0.1:"), "{local}");
+    let publisher = relay.publisher().await;
+    let bridge = tokio::spawn(serve_viewers(publisher, requests_rx, events));
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/browser/review-ui-shared.mjs");
+    let output = timeout(
+        Duration::from_secs(120),
+        Command::new("node")
+            .kill_on_drop(true)
+            .arg("--test")
+            .arg(script)
+            .env("SHARED_VIEWER_URL", &relay.public_origin)
+            .env("SHARED_LOCAL_URL", local)
+            .env("SHARED_RELAY_URL", &relay.url)
+            .env("SHARED_RESPONSE_LIMIT", MAX_RESPONSE_BODY_BYTES.to_string())
+            .output(),
+    )
+    .await
+    .expect("Playwright test timeout")
+    .expect("run Node browser fixture");
+    if !output.status.success() {
+        panic!(
+            "browser fixture failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    eprintln!("{}", String::from_utf8_lossy(&output.stdout));
+    timeout(Duration::from_secs(10), bridge)
+        .await
+        .expect("publisher bridge ends after Done")
+        .expect("bridge task");
+    assert!(
+        timeout(Duration::from_secs(10), child.wait())
+            .await
+            .expect("CLI exits after Done")
+            .expect("CLI status")
+            .success()
     );
 }

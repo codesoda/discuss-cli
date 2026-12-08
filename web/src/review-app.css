@@ -1,0 +1,33 @@
+.review-thread-list { display: grid; gap: 12px; padding: 12px; }
+.review-thread { min-width: 0; border: 1px solid var(--review-line); border-radius: 6px; overflow: hidden; }
+.review-thread-heading {
+  display: block;
+  text-align: start;
+  color: inherit;
+  background: var(--sp-rw-bg-subtle);
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.review-thread-heading small { display: block; color: var(--review-muted); }
+.review-thread-heading:focus-visible { outline: 2px solid var(--sp-rw-border-focus, #0969da); outline-offset: -2px; }
+.review-thread-body { padding: 10px; display: grid; gap: 8px; font-size: 13px; }
+.review-thread-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-message { border-block-start: 1px solid var(--review-line); padding-block-start: 6px; }
+.review-message small { display: block; color: var(--review-muted); margin-block-end: 3px; }
+.review-thread-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.review-compose-form { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--review-line); border-radius: 6px; }
+.review-compose-form label { font-weight: 600; }
+.review-compose-anchor { margin: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-compose-form textarea { resize: vertical; }
+.review-mutation-error { margin: 6px 0; font-size: 13px; }
+.review-announcement { position: absolute; clip-path: inset(50%); overflow: hidden; inline-size: 1px; block-size: 1px; white-space: nowrap; }
+@media (max-width: 1023px), (pointer: coarse) {
+  .review-thread-heading, .review-thread-actions button { min-block-size: 44px; }
+  .review-compose-form textarea { font-size: 16px; }
+}
