@@ -1,4 +1,5 @@
 import { reviewJson, threadApiPath } from './review-api.ts';
+import { imageBreadcrumb, sameImageAnchor, type ElementAnchor, type ImageAnchor } from './review-anchors.ts';
 import { createDraftQueue, draftKey, type DraftTarget } from './review-drafts.ts';
 import { createSessionSync } from './session-sync.ts';
 
@@ -6,8 +7,8 @@ export interface ReviewFile { id: string; path: string; kind: 'markdown' | 'diff
 export interface ReviewThread {
   id: string; fileId: string; anchorStart: number; anchorEnd: number; snippet: string;
   breadcrumb: string; text: string; createdAt: string; kind: 'prepopulated' | 'user' | 'agent';
-  orphaned?: boolean; lineRange?: { start: number; end: number }; imageAnchor?: Record<string, unknown>;
-  elementAnchor?: Record<string, unknown>; audioId?: string; audioPath?: string;
+  orphaned?: boolean; lineRange?: { start: number; end: number }; imageAnchor?: ImageAnchor;
+  elementAnchor?: ElementAnchor; audioId?: string; audioPath?: string;
 }
 export interface ReviewReply { id: string; threadId: string; text: string; createdAt: string }
 export type ReviewTake = ReviewReply;
@@ -30,19 +31,31 @@ export interface ReviewSnapshot {
   reviewComplete?: boolean;
   [key: string]: unknown;
 }
-export interface CreateThreadRequest {
-  fileId: string; anchorStart: number; anchorEnd: number; snippet: string; text: string;
-  sourceVersion: number; breadcrumb?: string; lineRange?: { start: number; end: number };
+export type CreateThreadRequest = {
+  fileId: string; snippet: string; text: string; sourceVersion: number; breadcrumb?: string; audioId?: string;
+} & (
+  | { anchorStart: number; anchorEnd: number; lineRange?: { start: number; end: number }; imageAnchor?: never; elementAnchor?: never }
+  | { imageAnchor: ImageAnchor; anchorStart?: never; anchorEnd?: never; lineRange?: never; elementAnchor?: never }
+  | { elementAnchor: ElementAnchor; anchorStart: 0; anchorEnd: 0; lineRange?: never; imageAnchor?: never }
+);
+interface ThreadCreated {
+  id: string;
+  createdAt: string;
+  anchorStart?: number;
+  imageAnchor?: ImageAnchor;
+  elementAnchor?: ElementAnchor;
 }
 export interface VerdictSelection { optionId: string; feedback?: string }
-export interface SourceUpdated {
-  fileId: string; markdown: string; renderedHtml: string; sourceVersion: number;
+export type SourceUpdated = {
+  fileId: string; renderedHtml: string; sourceVersion: number;
   threadAnchors: Array<{ threadId: string; anchorStart: number; anchorEnd: number; orphaned: boolean }>;
   orphanedThreadIds: string[];
-}
+} & ({ kind: 'html'; markdown?: never } | { kind?: never; markdown: string });
 export interface ReviewActivity { threadId: string; status: 'thinking' | 'replying' | 'idle'; expiresAt: string | null }
 export interface ReviewModelHooks {
   onSourceUpdated?(source: SourceUpdated): void;
+  onConnected?(): void;
+  onProposalsChanged?(): void;
   onActivity?(activity: ReviewActivity): void;
   onNewActivity?(kind: 'thread.created' | 'reply.added' | 'take.added', payload: ReviewThread | ReviewReply | ReviewTake): void;
   onSessionEnded?(): void;
@@ -51,7 +64,7 @@ export interface ReviewModelHooks {
 type EventPayload = Record<string, unknown>;
 
 function isSourceUpdate(value: EventPayload): value is EventPayload & SourceUpdated {
-  return typeof value.fileId === 'string' && typeof value.markdown === 'string'
+  return typeof value.fileId === 'string' && (value.kind === 'html' || typeof value.markdown === 'string')
     && typeof value.renderedHtml === 'string' && typeof value.sourceVersion === 'number'
     && Array.isArray(value.threadAnchors) && Array.isArray(value.orphanedThreadIds);
 }
@@ -74,6 +87,31 @@ function isReply(value: EventPayload): value is EventPayload & ReviewReply {
     && typeof value.text === 'string' && typeof value.createdAt === 'string';
 }
 
+function isAddedHtmlFile(value: unknown): value is ReviewFile {
+  if (!value || typeof value !== 'object') return false;
+  return 'id' in value && typeof value.id === 'string' && 'path' in value && typeof value.path === 'string'
+    && 'kind' in value && value.kind === 'html';
+}
+
+function matchesPending(request: CreateThreadRequest, thread: ReviewThread): boolean {
+  if (request.fileId !== thread.fileId || request.text !== thread.text) return false;
+  if (request.imageAnchor) return !!thread.imageAnchor && sameImageAnchor(request.imageAnchor, thread.imageAnchor);
+  if (request.elementAnchor) return request.elementAnchor.selector === thread.elementAnchor?.selector
+    && request.elementAnchor.route === thread.elementAnchor.route;
+  return !thread.imageAnchor && !thread.elementAnchor
+    && request.anchorStart === thread.anchorStart && request.anchorEnd === thread.anchorEnd
+    && request.lineRange?.start === thread.lineRange?.start && request.lineRange?.end === thread.lineRange?.end;
+}
+
+function confirmedThread(preview: ReviewThread, response: ThreadCreated): ReviewThread {
+  const imageAnchor = response.imageAnchor ?? preview.imageAnchor;
+  const anchorStart = response.anchorStart ?? preview.anchorStart;
+  return { ...preview, id: response.id, createdAt: response.createdAt, anchorStart,
+    anchorEnd: imageAnchor ? anchorStart : preview.anchorEnd, imageAnchor,
+    elementAnchor: response.elementAnchor ?? preview.elementAnchor,
+    breadcrumb: imageAnchor ? imageBreadcrumb(anchorStart, imageAnchor) : preview.breadcrumb };
+}
+
 function draftLocation(target: DraftTarget): [keyof ReviewSnapshot['drafts'], string] {
   return target.scope === 'followup'
     ? ['followup', target.threadId]
@@ -86,7 +124,8 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
   let snapshot = initial;
   let ended = initial.reviewComplete === true;
   let nextId = 0;
-  const observedSourceVersions = new Map(initial.files.map(file => [file.id, initial.sourceVersion]));
+  const observedSourceVersions = new Map(initial.files.map(file => [file.id,
+    initial.fileSourceVersions?.[file.id] ?? (file.kind === 'html' ? 0 : initial.sourceVersion)]));
   const listeners = new Set<() => void>();
   const overlays = new Map<number, (state: ReviewSnapshot) => ReviewSnapshot>();
   const pendingResolutions = new Map<string, symbol>();
@@ -148,22 +187,54 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     update({ reviewComplete: true });
     hooks.onSessionEnded?.();
   }
+  function applySourceUpdated(source: SourceUpdated) {
+    if (ended || source.sourceVersion <= (observedSourceVersions.get(source.fileId) ?? -1)
+        || source.sourceVersion < (server.fileSourceVersions?.[source.fileId] ?? 0)) return;
+    // A source event has no review revision, but a snapshot started before
+    // the new source landed must not restore the old anchor positions.
+    const release = sync.beginMutation();
+    try {
+      observedSourceVersions.set(source.fileId, source.sourceVersion);
+      const anchors = new Map(source.threadAnchors.map(anchor => [anchor.threadId, anchor]));
+      update({ sourceVersion: Math.max(server.sourceVersion, source.sourceVersion),
+        fileSourceVersions: { ...server.fileSourceVersions, [source.fileId]: source.sourceVersion },
+        threads: server.threads.map(thread => {
+          const anchor = anchors.get(thread.id);
+          return anchor ? { ...thread, anchorStart: anchor.anchorStart, anchorEnd: anchor.anchorEnd,
+            orphaned: anchor.orphaned } : thread;
+        }) });
+      hooks.onSourceUpdated?.(source);
+    } finally { release(); }
+  }
   function event(kind: string, payload: EventPayload) {
     const id = payload.threadId;
     if (kind === 'session.done') { end(); return; }
     if (kind === 'source.updated') {
-      if (isSourceUpdate(payload) && payload.sourceVersion > (observedSourceVersions.get(payload.fileId) ?? -1)) {
-        const source = payload;
-        observedSourceVersions.set(source.fileId, source.sourceVersion);
-        update({ sourceVersion: Math.max(server.sourceVersion, source.sourceVersion),
-          fileSourceVersions: { ...server.fileSourceVersions, [source.fileId]: source.sourceVersion },
-          threads: server.threads.map(thread => {
-            const anchor = source.threadAnchors.find(item => item.threadId === thread.id);
-            return anchor ? { ...thread, anchorStart: anchor.anchorStart, anchorEnd: anchor.anchorEnd,
-              orphaned: anchor.orphaned } : thread;
-          }) });
-        hooks.onSourceUpdated?.(source);
+      if (isSourceUpdate(payload)) applySourceUpdated(payload);
+      return;
+    }
+    if (kind.startsWith('proposal.')) {
+      hooks.onProposalsChanged?.();
+      return;
+    }
+    if (kind === 'file.added') {
+      const file = payload.file;
+      if (isAddedHtmlFile(file) && !server.files.some(existing => existing.id === file.id)) {
+        const release = sync.beginMutation();
+        try { update({ files: [...server.files, file] }); }
+        finally { release(); }
       }
+      return;
+    }
+    if (kind === 'anchors.resolved') {
+      const { fileId, route, detachedThreadIds } = payload;
+      if (typeof fileId !== 'string' || (route != null && typeof route !== 'string') || !Array.isArray(detachedThreadIds)) return;
+      const detached = new Set(detachedThreadIds);
+      const release = sync.beginMutation();
+      try {
+        update({ threads: server.threads.map(thread => thread.fileId === fileId && thread.elementAnchor
+          && (route == null || thread.elementAnchor.route === route) ? { ...thread, orphaned: detached.has(thread.id) } : thread) });
+      } finally { release(); }
       return;
     }
     if (kind === 'thread.activity') {
@@ -175,8 +246,7 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
       const thread = payload;
       if (!deletedThreads.has(thread.id) && !server.threads.some(item => item.id === thread.id)) {
         const pending = thread.kind === 'user' && [...pendingCreates].find(([request, echo]) =>
-          !echo && request.fileId === thread.fileId && request.anchorStart === thread.anchorStart
-          && request.anchorEnd === thread.anchorEnd && request.text === thread.text);
+          !echo && matchesPending(request, thread));
         if (pending) pendingCreates.set(pending[0], thread.id);
         update({ threads: [...server.threads, thread] });
         if (!pending) hooks.onNewActivity?.(kind, thread);
@@ -224,6 +294,7 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     adoptSnapshot: mergeDrafts,
     applyEvent: event,
     onSessionEnded: end,
+    onConnected: hooks.onConnected,
   });
   const drafts = createDraftQueue(sync.requestReconcile);
   async function mutate<T>(overlay: (state: ReviewSnapshot) => ReviewSnapshot,
@@ -244,18 +315,22 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
   }
   function createThread(request: CreateThreadRequest): Promise<ReviewThread> {
     const provisional = `pending-${++nextId}`;
-    const preview: ReviewThread = { id: provisional, fileId: request.fileId, anchorStart: request.anchorStart,
-      anchorEnd: request.anchorEnd, snippet: request.snippet, breadcrumb: request.breadcrumb || '',
-      text: request.text, createdAt: new Date().toISOString(), kind: 'user', lineRange: request.lineRange };
+    const pin = request.imageAnchor ? 1 + Math.max(0, ...snapshot.threads.filter(thread =>
+      thread.fileId === request.fileId && thread.imageAnchor).map(thread => thread.anchorStart)) : 0;
+    const preview: ReviewThread = { id: provisional, fileId: request.fileId, anchorStart: request.anchorStart ?? pin,
+      anchorEnd: request.anchorEnd ?? pin, snippet: request.snippet,
+      breadcrumb: request.imageAnchor ? imageBreadcrumb(pin, request.imageAnchor) : request.breadcrumb ?? '',
+      text: request.text, createdAt: new Date().toISOString(), kind: 'user', lineRange: request.lineRange,
+      imageAnchor: request.imageAnchor, elementAnchor: request.elementAnchor, audioId: request.audioId };
     pendingCreates.set(request, null);
     return mutate(state => pendingCreates.get(request) ? state : { ...state, threads: [...state.threads, preview] },
-      () => reviewJson<{ id: string; createdAt: string }>('/api/threads', 'POST', request),
+      () => reviewJson<ThreadCreated>('/api/threads', 'POST', request),
       response => {
         pendingCreates.set(request, response.id);
         if (!deletedThreads.has(response.id) && !server.threads.some(thread => thread.id === response.id))
-          update({ threads: [...server.threads, { ...preview, id: response.id, createdAt: response.createdAt }] });
+          update({ threads: [...server.threads, confirmedThread(preview, response)] });
       }).then(response => server.threads.find(thread => thread.id === response.id)
-        ?? { ...preview, id: response.id, createdAt: response.createdAt })
+        ?? confirmedThread(preview, response))
       .finally(() => pendingCreates.delete(request));
   }
   function reply(threadId: string, text: string): Promise<ReviewReply> {
@@ -329,7 +404,8 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     start: sync.start,
+    requestReconcile: sync.requestReconcile,
     stop: () => { sync.stop(); drafts.stop(); },
-    createThread, reply, setResolved, reopen, deleteThread, writeDraft, finish,
+    createThread, reply, setResolved, reopen, deleteThread, writeDraft, finish, applySourceUpdated,
   };
 }

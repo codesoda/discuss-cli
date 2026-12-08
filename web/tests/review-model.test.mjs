@@ -134,6 +134,61 @@ test('out-of-order source events apply independently to each file without loweri
   model.stop();
 });
 
+test('image creation uses coordinates and adopts the server-assigned pin number', async () => {
+  setup();
+  const initial = seed();
+  initial.files.push({ id: 'f-2', path: 'image.png', kind: 'image' });
+  const model = createReviewModel(initial);
+  model.start();
+  const imageAnchor = { xPct: 1700, yPct: 2300, xEndPct: 5500, yEndPct: 7300 };
+  const request = { fileId: 'f-2', imageAnchor, snippet: '', text: 'Region', sourceVersion: 0 };
+  const adding = model.createThread(request);
+  assert.deepEqual(JSON.parse(requests[0].options.body), request);
+  assert.equal(model.getSnapshot().threads.at(-1).anchorStart, 1);
+  complete(requests[0], { id: 'u-9', anchorStart: 9, createdAt: 'now', imageAnchor });
+  const created = await adding;
+  assert.deepEqual([created.anchorStart, created.anchorEnd], [9, 9]);
+  assert.deepEqual(created.imageAnchor, imageAnchor);
+  assert.equal(created.breadcrumb, 'region 9 from 17%,23% to 55%,73%');
+  model.stop();
+});
+
+test('prototype events preserve route-scoped detachment and newly added files across a stale snapshot', async () => {
+  setup();
+  const initial = seed();
+  initial.sourceVersion = 8;
+  initial.fileSourceVersions = { 'f-2': 4 };
+  initial.files.push({ id: 'f-2', path: 'prototype.html', kind: 'html' });
+  const existing = initial.threads[0];
+  const element = { selector: '#save', outerHtml: '<button id="save">Save</button>', tag: 'button' };
+  initial.threads.push({ ...existing, id: 'u-2', fileId: 'f-2', elementAnchor: { ...element, route: '/one' } });
+  initial.threads.push({ ...existing, id: 'u-3', fileId: 'f-2', elementAnchor: { ...element, route: '/two' } });
+  const updates = [];
+  const model = createReviewModel(initial, { onSourceUpdated: event => updates.push(event.sourceVersion) });
+  model.start();
+  sockets[0].send('stream.sync', { reviewRevision: initial.reviewRevision });
+  await tick();
+  const stale = requests.find(request => request.path === '/api/state');
+  const file = { id: 'f-3', path: 'added.html', kind: 'html' };
+  sockets[0].send('file.added', { file });
+  sockets[0].send('file.added', { file });
+  assert.deepEqual(model.getSnapshot().files.map(item => item.id), ['f-1', 'f-2', 'f-3']);
+  const source = { fileId: 'f-2', kind: 'html', sourceVersion: 6, renderedHtml: '<iframe></iframe>', threadAnchors: [], orphanedThreadIds: [] };
+  sockets[0].send('source.updated', source);
+  sockets[0].send('source.updated', { ...source, sourceVersion: 5 });
+  assert.deepEqual(updates, [6]);
+  assert.equal(model.getSnapshot().fileSourceVersions['f-2'], 6);
+  assert.equal(model.getSnapshot().sourceVersion, 8);
+  sockets[0].send('anchors.resolved', { fileId: 'f-2', route: '/one', detachedThreadIds: ['u-2'] });
+  sockets[0].send('anchors.resolved', { fileId: 'f-2', route: '/two', detachedThreadIds: [] });
+  complete(stale, initial);
+  await tick();
+  assert.deepEqual(model.getSnapshot().files.map(item => item.id), ['f-1', 'f-2', 'f-3']);
+  assert.equal(model.getSnapshot().threads.find(thread => thread.id === 'u-2').orphaned, true);
+  assert.equal(model.getSnapshot().threads.find(thread => thread.id === 'u-3').orphaned, false);
+  model.stop();
+});
+
 test('dirty drafts survive stale snapshots and delayed echoes; failed latest write retains unsent text for retry', async () => {
   setup(); const model = createReviewModel(seed()); model.start();
   const target = { scope: 'newThread', fileId: 'f-1', anchorStart: 2, anchorEnd: 3 };

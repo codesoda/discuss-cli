@@ -77,7 +77,7 @@ jobs:
 
       - name: review UI preview browser regressions
         if: runner.os == 'Linux'
-        run: PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test web/tests/markdown-anchors.test.mjs tests/browser/review-ui-assets.mjs
+        run: PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test web/tests/markdown-anchors.test.mjs web/tests/review-diff.test.mjs web/tests/review-image.test.mjs web/tests/review-voice.test.mjs tests/browser/review-ui-assets.mjs
 
       - name: shared review UI browser regressions (loopback)
         if: runner.os == 'Linux'

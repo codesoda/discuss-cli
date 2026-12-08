@@ -1,0 +1,17 @@
+.review-block-editor-slot { margin-block: 10px 16px; }
+.review-block-editor { border: 1px solid var(--review-accent); border-radius: 6px; background: var(--review-bg); padding: 10px; }
+.review-block-editor textarea {
+  display: block; width: 100%; min-height: 110px; resize: vertical; box-sizing: border-box;
+  color: var(--review-fg); background: var(--review-bg); border: 1px solid var(--review-line);
+  border-radius: 4px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.review-block-editor textarea:focus-visible, .review-block-editor button:focus-visible { outline: 2px solid var(--review-accent); outline-offset: 2px; }
+.review-block-editor-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-block-start: 6px; font: 12px/1.5 system-ui, sans-serif; color: var(--review-muted); }
+.review-block-editor-touch-actions { display: none; }
+@media (max-width: 1023px) {
+  .review-block-editor-shortcuts { display: none; }
+  .review-block-editor-touch-actions { display: flex; gap: 8px; }
+  .review-block-editor-touch-actions button { min-height: 44px; }
+}
+.review-block-editor-error { color: var(--review-danger, #a32626); }
+.review-block-editor-error button { margin-inline-start: 8px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; cursor: pointer; }

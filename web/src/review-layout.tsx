@@ -12,6 +12,8 @@ export type ReviewLayoutProps = {
   activeFileId: string | null;
   onSelectFile(id: string): void;
   document: ReactNode;
+  documentTools?: ReactNode;
+  documentBanner?: ReactNode;
   threads: ReactNode;
   composer: ReactNode;
   onFinish(): void;
@@ -54,7 +56,7 @@ function fileTree(files: ReviewFile[]) {
 }
 
 export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(function ReviewLayout({
-  files, activeFileId, onSelectFile, document: documentSlot, threads, composer, onFinish,
+  files, activeFileId, onSelectFile, document: documentSlot, documentTools, documentBanner, threads, composer, onFinish,
   finishing, verdictRequired, complete, filesCollapsed: rail, onFilesCollapsedChange,
   threadPaneWidth, onThreadPaneWidthChange, onOpenSettings, theme, onThemeChange, toolbar, panel, onPanelChange,
 }, ref) {
@@ -230,7 +232,11 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
           disabled={complete} onClick={() => chooseFile(file.id)}>▤{file.openThreadCount > 0 && <small>{file.openThreadCount}</small>}</button>)}</nav>}
       </aside>}
       {!single && !rail && separator('files')}
-      <main className="review-reading" aria-label="Document">{documentSlot}</main>
+      <main className="review-reading" aria-label="Document">
+        {documentTools && <div className="review-document-tools" aria-label="Document actions">{documentTools}</div>}
+        {documentBanner}
+        {documentSlot}
+      </main>
       {separator('threads')}
       <aside className="review-threads-host" ref={setThreadHost} aria-label="Threads" />
     </div>
