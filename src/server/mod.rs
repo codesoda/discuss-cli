@@ -60,8 +60,8 @@ use drafts::{
 };
 use files::{MAX_HTML_BYTES, get_html_asset, get_html_file, post_api_files};
 use pages::{
-    get_api_events, get_api_file_raw, get_api_state, get_api_version, get_api_ws,
-    get_discuss_inspect_js, get_mermaid_js, get_mermaid_shim_js, get_root,
+    get_api_events, get_api_file_download, get_api_file_raw, get_api_state, get_api_version,
+    get_api_ws, get_discuss_inspect_js, get_mermaid_js, get_mermaid_shim_js, get_root,
 };
 use pr::{
     delete_api_pr_file_viewed, get_api_pr_draft, post_api_pr_cancel, post_api_pr_confirm,
@@ -255,6 +255,7 @@ fn build_router(app_state: AppState) -> Router {
         .route("/api/state", get(get_api_state))
         .route("/api/version", get(get_api_version))
         .route("/api/files/{id}/raw", get(get_api_file_raw))
+        .route("/api/files/{id}/download", get(get_api_file_download))
         .route("/api/files/{id}/blocks", get(get_api_file_blocks))
         .route("/api/events", get(get_api_events))
         .route("/api/ws", get(get_api_ws))

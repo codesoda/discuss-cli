@@ -13,7 +13,7 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use super::app_state::AppState;
-use super::response::api_error_response;
+use super::response::{api_error_response, percent_encode_segment};
 use crate::events::{Event, EventKind};
 use crate::sse::BroadcastEvent;
 use crate::state::{File, FileId, FileKind, FileMeta};
@@ -441,18 +441,6 @@ fn prototype_base_href(file_id: &str, directory: Option<&FsPath>) -> String {
         }
     }
     href
-}
-
-fn percent_encode_segment(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
 }
 
 fn strip_csp_meta(source: &str) -> String {

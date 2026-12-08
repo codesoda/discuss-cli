@@ -173,7 +173,7 @@ discuss --share diff
 
 `--share` gives the session a public link, such as `https://x7km2p9qr4tn.dis.run`, so you can review from a phone or another computer while `discuss` runs on a machine with no screen. `discuss` dials out to the relay at `dis.run` and keeps one connection open. It opens no inbound port, and it does not open a browser on the machine that runs it.
 
-Anyone who has the link can read the review, comment, reply, resolve, and finish it. The link stops working when the review is done. Treat it like a password and share it only with people you trust.
+Anyone who has the link can read the review, comment, reply, resolve, and finish it. They can also download each file with **Download file**. The download is the complete source, including content the page does not show, such as Markdown comments. The link stops working when the review is done. Treat it like a password and share it only with people you trust.
 
 **The session passes through `dis.run`.** The connection uses HTTPS, but the content is not end-to-end encrypted, so do not share a document you would not send through a third-party service. Each shared run prints one line on stderr with the link, the relay, and the setting that turned sharing on.
 
@@ -315,6 +315,7 @@ Agents should use the exact URLs in `session.started.payload.endpoints` rather t
 | `GET` | `/api/events` | SSE event stream |
 | `GET` | `/api/version` | Cached, non-fatal update check with release notes for every newer stable GitHub release |
 | `GET` | `/api/files/{fileId}/raw` | Raw bytes for an image file |
+| `GET` | `/api/files/{fileId}/download` | The file's current content as a download under its own name; the page's **Download file** button uses it |
 | `GET` | `/files/{fileId}` | Served HTML prototype with inspector/base injection |
 | `GET` | `/files/{fileId}/assets/{*path}` | Sandboxed relative prototype asset |
 | `POST` | `/api/anchors/resolve` | Report detached HTML element anchors; optional `sourceVersion` rejects stale reports with `409 stale_source_version` |
