@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `discuss help` groups common tasks, including ways to share and manage settings.
+- `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
+
+### Fixed
+
+- Config load errors no longer print a `transcription_command` value.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

@@ -57,19 +57,171 @@ pub struct Config {
     pub share_source: Option<ShareSource>,
 }
 
+/// File name of both the user and the project config file.
+pub const CONFIG_FILE_NAME: &str = "discuss.config.toml";
+
+/// `~/.discuss/discuss.config.toml`, or `None` when there is no home directory.
+pub fn user_config_path() -> Option<PathBuf> {
+    BaseDirs::new().map(|base_dirs| base_dirs.home_dir().join(".discuss").join(CONFIG_FILE_NAME))
+}
+
+/// `discuss.config.toml` in the current directory, as a relative path.
+pub fn project_config_path() -> PathBuf {
+    PathBuf::from(CONFIG_FILE_NAME)
+}
+
+/// One setting that the config files and the environment can set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigKey {
+    Port,
+    AutoOpen,
+    IdleTimeoutSecs,
+    HistoryDir,
+    NoSave,
+    LogLevel,
+    MaxDiffBytes,
+    TranscriptionCommand,
+    Share,
+    RelayUrl,
+}
+
+impl ConfigKey {
+    pub const ALL: [Self; 10] = [
+        Self::Share,
+        Self::RelayUrl,
+        Self::Port,
+        Self::AutoOpen,
+        Self::IdleTimeoutSecs,
+        Self::HistoryDir,
+        Self::NoSave,
+        Self::LogLevel,
+        Self::MaxDiffBytes,
+        Self::TranscriptionCommand,
+    ];
+
+    /// The TOML key name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Port => "port",
+            Self::AutoOpen => "auto_open",
+            Self::IdleTimeoutSecs => "idle_timeout_secs",
+            Self::HistoryDir => "history_dir",
+            Self::NoSave => "no_save",
+            Self::LogLevel => "log_level",
+            Self::MaxDiffBytes => "max_diff_bytes",
+            Self::TranscriptionCommand => "transcription_command",
+            Self::Share => "share",
+            Self::RelayUrl => "relay_url",
+        }
+    }
+
+    /// The environment variable that sets this key, if any.
+    pub fn env_var(self) -> Option<&'static str> {
+        match self {
+            Self::Port => Some("DISCUSS_PORT"),
+            Self::AutoOpen => Some("DISCUSS_AUTO_OPEN"),
+            Self::IdleTimeoutSecs => Some("DISCUSS_IDLE_TIMEOUT_SECS"),
+            Self::HistoryDir => Some("DISCUSS_HISTORY_DIR"),
+            Self::NoSave => Some("DISCUSS_NO_SAVE"),
+            Self::LogLevel => Some("DISCUSS_LOG"),
+            Self::MaxDiffBytes => Some("DISCUSS_MAX_DIFF_BYTES"),
+            Self::TranscriptionCommand => None,
+            Self::Share => Some("DISCUSS_SHARE"),
+            Self::RelayUrl => Some("DISCUSS_RELAY_URL"),
+        }
+    }
+
+    /// Values that may hold a secret. They are shown as `<redacted>`.
+    pub fn is_sensitive(self) -> bool {
+        matches!(self, Self::TranscriptionCommand)
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.name() == name)
+    }
+}
+
+/// Shown in place of a sensitive value.
+pub const REDACTED: &str = "<redacted>";
+
+/// Where an effective setting comes from, lowest precedence first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigSource {
+    Default,
+    UserConfig,
+    ProjectConfig,
+    /// The environment. Holds the variable name, or `""` for the layer as a whole.
+    Env(&'static str),
+}
+
+impl ConfigSource {
+    pub fn label(self) -> String {
+        match self {
+            Self::Default => "default".to_string(),
+            Self::UserConfig => "user config".to_string(),
+            Self::ProjectConfig => "project config".to_string(),
+            Self::Env("") => "environment".to_string(),
+            Self::Env(name) => format!("environment ({name})"),
+        }
+    }
+}
+
+/// The state of one config layer when it was read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LayerStatus {
+    NotFound,
+    Loaded,
+    /// The error. It never holds a sensitive value.
+    Invalid(String),
+}
+
+/// One config layer as `discuss config` reports it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LayerReport {
+    pub source: ConfigSource,
+    /// The file path. `None` for the environment, or when there is no home directory.
+    pub path: Option<PathBuf>,
+    pub status: LayerStatus,
+}
+
+/// One setting with its effective value and where it comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigEntry {
+    pub key: ConfigKey,
+    /// The display value. Sensitive values are already redacted.
+    pub value: String,
+    pub source: ConfigSource,
+    /// Lower layers that also set this key.
+    pub overridden: Vec<ConfigSource>,
+}
+
+/// Every setting with its source, plus any problem that would stop a session.
+#[derive(Clone, Debug)]
+pub struct ConfigReport {
+    pub layers: Vec<LayerReport>,
+    pub entries: Vec<ConfigEntry>,
+    pub effective: Config,
+    /// Problems that make a review session fail at start. Never holds a sensitive value.
+    pub problems: Vec<String>,
+}
+
+impl ConfigReport {
+    pub fn entry(&self, key: ConfigKey) -> &ConfigEntry {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .expect("report has an entry for every key")
+    }
+}
+
 impl Config {
     pub fn from_toml_str(source: &str, path: impl AsRef<Path>) -> Result<Self> {
         toml::from_str(source).map_err(|error| config_parse_error(path.as_ref(), source, error))
     }
 
     pub fn resolve(cli_overrides: ConfigOverrides) -> Result<Self> {
-        let user_config_path = BaseDirs::new().map(|base_dirs| {
-            base_dirs
-                .home_dir()
-                .join(".discuss")
-                .join("discuss.config.toml")
-        });
-        let project_config_path = PathBuf::from("discuss.config.toml");
+        let user_config_path = user_config_path();
+        let project_config_path = project_config_path();
 
         Self::resolve_with_sources(
             cli_overrides,
@@ -77,6 +229,138 @@ impl Config {
             Some(project_config_path.as_path()),
             env::vars(),
         )
+    }
+
+    /// Reads every layer without stopping at a broken one, and reports where
+    /// each setting comes from. CLI flags are not included.
+    pub fn inspect() -> ConfigReport {
+        let project_path = env::current_dir()
+            .map(|dir| dir.join(CONFIG_FILE_NAME))
+            .unwrap_or_else(|_| project_config_path());
+        Self::inspect_with_sources(user_config_path().as_deref(), &project_path, env::vars())
+    }
+
+    pub fn inspect_with_sources<I>(
+        user_config_path: Option<&Path>,
+        project_config_path: &Path,
+        env_vars: I,
+    ) -> ConfigReport
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        let mut layers = Vec::new();
+        let mut loaded = Vec::new();
+        let mut problems = Vec::new();
+
+        let files = [
+            (ShareSource::UserConfig, user_config_path),
+            (ShareSource::ProjectConfig, Some(project_config_path)),
+        ];
+        for (layer_id, path) in files {
+            let status = match path.map(read_config_layer) {
+                None | Some(Ok(None)) => LayerStatus::NotFound,
+                Some(Ok(Some(layer))) => {
+                    loaded.push((layer_id, layer));
+                    LayerStatus::Loaded
+                }
+                Some(Err(error)) => {
+                    problems.push(error.to_string());
+                    LayerStatus::Invalid(error.to_string())
+                }
+            };
+            layers.push(LayerReport {
+                source: layer_source(layer_id, ""),
+                path: path.map(Path::to_path_buf),
+                status,
+            });
+        }
+
+        let env_status = match ConfigLayer::from_env(env_vars) {
+            Ok(layer) => {
+                loaded.push((ShareSource::Env, layer));
+                LayerStatus::Loaded
+            }
+            Err(error) => {
+                problems.push(error.to_string());
+                LayerStatus::Invalid(error.to_string())
+            }
+        };
+        layers.push(LayerReport {
+            source: ConfigSource::Env(""),
+            path: None,
+            status: env_status,
+        });
+
+        // Apply the readable layers in the same order and with the same code
+        // as `resolve_with_sources`, so the report cannot drift from it.
+        let mut effective = Config::default();
+        let mut entries: Vec<ConfigEntry> = ConfigKey::ALL
+            .into_iter()
+            .map(|key| ConfigEntry {
+                key,
+                value: String::new(),
+                source: ConfigSource::Default,
+                overridden: Vec::new(),
+            })
+            .collect();
+        for (layer_id, layer) in loaded {
+            for entry in &mut entries {
+                if layer.sets(entry.key) {
+                    if entry.source != ConfigSource::Default {
+                        entry.overridden.push(entry.source);
+                    }
+                    entry.source = layer_source(layer_id, entry.key.env_var().unwrap_or_default());
+                }
+            }
+            layer.apply_to(&mut effective, layer_id);
+        }
+        for entry in &mut entries {
+            entry.value = effective.display_value(entry.key);
+        }
+
+        if let Err(error) = validate_relay_url(&effective.relay_url) {
+            problems.push(error.to_string());
+        }
+        if let Some(log_level) = &effective.log_level
+            && let Err(error) = validate_log_filter(log_level)
+        {
+            problems.push(format!("invalid log_level {log_level:?}: {error}"));
+        }
+
+        ConfigReport {
+            layers,
+            entries,
+            effective,
+            problems,
+        }
+    }
+
+    /// The value `discuss config` shows for one key. Sensitive values are redacted.
+    pub fn display_value(&self, key: ConfigKey) -> String {
+        let not_set = || "(not set)".to_string();
+        match key {
+            ConfigKey::Port => self.port.map_or_else(
+                || "(not set: the OS assigns one)".to_string(),
+                |port| port.to_string(),
+            ),
+            ConfigKey::AutoOpen => self.auto_open.to_string(),
+            ConfigKey::IdleTimeoutSecs => self.idle_timeout_secs.to_string(),
+            ConfigKey::HistoryDir => self
+                .history_dir
+                .as_ref()
+                .map_or_else(not_set, |dir| dir.display().to_string()),
+            ConfigKey::NoSave => self.no_save.to_string(),
+            ConfigKey::LogLevel => self.log_level.clone().unwrap_or_else(not_set),
+            ConfigKey::MaxDiffBytes => self
+                .max_diff_bytes
+                .map_or_else(not_set, |bytes| bytes.to_string()),
+            ConfigKey::TranscriptionCommand => self
+                .transcription_command
+                .as_ref()
+                .map_or_else(not_set, |_| REDACTED.to_string()),
+            ConfigKey::Share => self.share.to_string(),
+            ConfigKey::RelayUrl => self.relay_url.clone(),
+        }
     }
 
     fn resolve_with_sources<I>(
@@ -191,9 +475,32 @@ struct ConfigLayer {
     relay_url: Option<String>,
 }
 
+fn layer_source(layer: ShareSource, env_var: &'static str) -> ConfigSource {
+    match layer {
+        ShareSource::UserConfig => ConfigSource::UserConfig,
+        ShareSource::ProjectConfig => ConfigSource::ProjectConfig,
+        ShareSource::Env | ShareSource::Cli => ConfigSource::Env(env_var),
+    }
+}
+
 impl ConfigLayer {
     fn from_toml_str(source: &str, path: &Path) -> Result<Self> {
         toml::from_str(source).map_err(|error| config_parse_error(path, source, error))
+    }
+
+    fn sets(&self, key: ConfigKey) -> bool {
+        match key {
+            ConfigKey::Port => self.port.is_some(),
+            ConfigKey::AutoOpen => self.auto_open.is_some(),
+            ConfigKey::IdleTimeoutSecs => self.idle_timeout_secs.is_some(),
+            ConfigKey::HistoryDir => self.history_dir.is_some(),
+            ConfigKey::NoSave => self.no_save.is_some(),
+            ConfigKey::LogLevel => self.log_level.is_some(),
+            ConfigKey::MaxDiffBytes => self.max_diff_bytes.is_some(),
+            ConfigKey::TranscriptionCommand => self.transcription_command.is_some(),
+            ConfigKey::Share => self.share.is_some(),
+            ConfigKey::RelayUrl => self.relay_url.is_some(),
+        }
     }
 
     fn from_env<I>(env_vars: I) -> Result<Self>
@@ -265,6 +572,18 @@ impl ConfigLayer {
     }
 }
 
+/// Checks a config file's contents the same way loading does.
+pub fn validate_config_file(source: &str, path: &Path) -> Result<()> {
+    ConfigLayer::from_toml_str(source, path).map(|_| ())
+}
+
+/// Checks a log filter the same way log setup does.
+pub fn validate_log_filter(directive: &str) -> std::result::Result<(), String> {
+    tracing_subscriber::EnvFilter::try_new(directive)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 fn read_config_layer(path: &Path) -> Result<Option<ConfigLayer>> {
     match fs::read_to_string(path) {
         Ok(source) => ConfigLayer::from_toml_str(&source, path).map(Some),
@@ -280,7 +599,7 @@ fn read_config_layer(path: &Path) -> Result<Option<ConfigLayer>> {
 
 /// The relay URL is a bare origin. Plain HTTP is accepted only for a relay on
 /// this machine, so a shared session never crosses a network unencrypted.
-fn validate_relay_url(relay_url: &str) -> Result<()> {
+pub fn validate_relay_url(relay_url: &str) -> Result<()> {
     let invalid = |reason: &str| DiscussError::ConfigError {
         message: format!(
             "invalid relay_url {relay_url:?}: {reason} - use a base URL such as {DEFAULT_RELAY_URL}"
@@ -363,11 +682,27 @@ fn config_parse_error(path: &Path, source: &str, error: toml::de::Error) -> Disc
         path: path.to_path_buf(),
         line,
         col,
-        message: error.message().to_string(),
+        message: redact_parse_message(source, error.message()),
     }
 }
 
-fn line_col_for_offset(source: &str, offset: usize) -> (usize, usize) {
+/// TOML errors can quote text from the file. When the file mentions a
+/// sensitive key, keep only the location so a secret is never printed.
+pub fn redact_parse_message(source: &str, message: &str) -> String {
+    let sensitive = ConfigKey::ALL
+        .into_iter()
+        .filter(|key| key.is_sensitive())
+        .find(|key| source.contains(key.name()));
+    match sensitive {
+        Some(key) => format!(
+            "details hidden because this file sets {}, which may hold a secret",
+            key.name()
+        ),
+        None => message.to_string(),
+    }
+}
+
+pub(crate) fn line_col_for_offset(source: &str, offset: usize) -> (usize, usize) {
     let mut line = 1;
     let mut col = 1;
 
@@ -859,5 +1194,139 @@ log_level = "warn"
             matches!(error, DiscussError::ConfigParseError { .. }),
             "{error:?}"
         );
+    }
+
+    /// A sample value for each key, as a config file line and as an env var value.
+    fn sample(key: ConfigKey) -> (&'static str, &'static str) {
+        match key {
+            ConfigKey::Port => ("port = 4100", "4100"),
+            ConfigKey::AutoOpen => ("auto_open = false", "false"),
+            ConfigKey::IdleTimeoutSecs => ("idle_timeout_secs = 7", "7"),
+            ConfigKey::HistoryDir => ("history_dir = \"/tmp/h\"", "/tmp/h"),
+            ConfigKey::NoSave => ("no_save = true", "true"),
+            ConfigKey::LogLevel => ("log_level = \"debug\"", "debug"),
+            ConfigKey::MaxDiffBytes => ("max_diff_bytes = 9", "9"),
+            ConfigKey::TranscriptionCommand => ("transcription_command = [\"w\"]", ""),
+            ConfigKey::Share => ("share = true", "true"),
+            ConfigKey::RelayUrl => ("relay_url = \"http://localhost:9\"", "http://localhost:9"),
+        }
+    }
+
+    #[test]
+    fn every_config_key_is_a_config_file_key_with_a_working_env_var() {
+        let temp_dir = tempdir().expect("tempdir should be created");
+        let missing = temp_dir.path().join("missing.toml");
+        let project = temp_dir.path().join("project.toml");
+        for key in ConfigKey::ALL {
+            assert_eq!(ConfigKey::from_name(key.name()), Some(key));
+            let (line, env_value) = sample(key);
+            assert!(line.starts_with(key.name()));
+
+            fs::write(&project, line).expect("project config should be written");
+            let report = Config::inspect_with_sources(Some(&missing), &project, []);
+            assert!(report.problems.is_empty(), "{:?}", report.problems);
+            assert_eq!(report.entry(key).source, ConfigSource::ProjectConfig);
+            for other in ConfigKey::ALL.into_iter().filter(|other| *other != key) {
+                assert_eq!(report.entry(other).source, ConfigSource::Default);
+            }
+
+            if let Some(name) = key.env_var() {
+                fs::remove_file(&project).expect("project config should be removed");
+                let report = Config::inspect_with_sources(
+                    Some(&missing),
+                    &project,
+                    [(name.to_string(), env_value.to_string())],
+                );
+                assert_eq!(report.entry(key).source, ConfigSource::Env(name));
+            }
+        }
+    }
+
+    #[test]
+    fn inspect_matches_resolve_and_records_overridden_layers() {
+        let temp_dir = tempdir().expect("tempdir should be created");
+        let user = temp_dir.path().join("user.toml");
+        let project = temp_dir.path().join("project.toml");
+        fs::write(&user, "share = true\nport = 4100\nno_save = true\n").expect("user");
+        fs::write(&project, "port = 4200\nauto_open = false\n").expect("project");
+        let env = || {
+            [("DISCUSS_PORT", "4300"), ("DISCUSS_LOG", "warn")]
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+        };
+
+        let report = Config::inspect_with_sources(Some(&user), &project, env());
+        let resolved = Config::resolve_with_sources(
+            ConfigOverrides::default(),
+            Some(&user),
+            Some(&project),
+            env(),
+        )
+        .expect("resolve should work");
+
+        assert_eq!(report.effective, resolved);
+        assert!(report.problems.is_empty());
+        let port = report.entry(ConfigKey::Port);
+        assert_eq!(port.value, "4300");
+        assert_eq!(port.source, ConfigSource::Env("DISCUSS_PORT"));
+        assert_eq!(
+            port.overridden,
+            vec![ConfigSource::UserConfig, ConfigSource::ProjectConfig]
+        );
+        assert_eq!(
+            report.entry(ConfigKey::Share).source,
+            ConfigSource::UserConfig
+        );
+        assert_eq!(
+            report.entry(ConfigKey::AutoOpen).source,
+            ConfigSource::ProjectConfig
+        );
+        assert_eq!(
+            report.entry(ConfigKey::LogLevel).source,
+            ConfigSource::Env("DISCUSS_LOG")
+        );
+        assert_eq!(
+            report.entry(ConfigKey::RelayUrl).source,
+            ConfigSource::Default
+        );
+    }
+
+    #[test]
+    fn inspect_reports_broken_layers_and_settings_that_stop_a_session() {
+        let temp_dir = tempdir().expect("tempdir should be created");
+        let user = temp_dir.path().join("user.toml");
+        let project = temp_dir.path().join("project.toml");
+        fs::write(&user, "port = 0\n").expect("user");
+        fs::write(&project, "share = true\nlog_level = \"a=b=c\"\n").expect("project");
+
+        let report = Config::inspect_with_sources(Some(&user), &project, []);
+
+        assert!(matches!(report.layers[0].status, LayerStatus::Invalid(_)));
+        assert_eq!(report.layers[1].status, LayerStatus::Loaded);
+        assert_eq!(
+            report.entry(ConfigKey::Share).source,
+            ConfigSource::ProjectConfig
+        );
+        assert_eq!(report.problems.len(), 2, "{:?}", report.problems);
+        assert!(report.problems[1].contains("invalid log_level"));
+    }
+
+    #[test]
+    fn load_errors_hide_details_when_the_file_sets_a_sensitive_key() {
+        let secret = "sk-SECRET-123";
+        for source in [
+            format!("transcription_command = \"whisper {secret}\"\n"),
+            format!("transcription_command = [\"whisper\", 1, \"{secret}\"]\n"),
+            format!("transcription_command = {{ {secret} = 1, {secret} = 2 }}\n"),
+        ] {
+            let error = Config::from_toml_str(&source, "/tmp/discuss.config.toml")
+                .expect_err("the value is invalid");
+            let message = error.to_string();
+            assert!(!message.contains(secret), "{message}");
+            assert!(message.contains("details hidden"), "{message}");
+        }
+
+        let error = Config::from_toml_str("port = \"x\"\n", "/tmp/discuss.config.toml")
+            .expect_err("port is invalid");
+        assert!(!error.to_string().contains("details hidden"));
     }
 }
