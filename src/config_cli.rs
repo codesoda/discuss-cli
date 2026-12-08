@@ -450,7 +450,8 @@ fn parse_document(source: &str, path: &Path) -> Result<DocumentMut> {
     })
 }
 
-/// Removes a top-level key. Its comments move to the next line so they are kept.
+/// Removes a top-level key. Its comments, including comments inside an
+/// array value, move to the next setting, or to the end of the file.
 fn remove_key_keeping_comments(doc: &mut DocumentMut, name: &str) -> bool {
     let table = doc.as_table_mut();
     let Some(index) = table.iter().position(|(key, _)| key == name) else {
@@ -458,17 +459,16 @@ fn remove_key_keeping_comments(doc: &mut DocumentMut, name: &str) -> bool {
     };
     let mut kept = String::new();
     if let Some((key, item)) = table.get_key_value(name) {
-        let prefix = key.leaf_decor().prefix().and_then(|raw| raw.as_str());
-        if let Some(prefix) = prefix.filter(|text| text.contains('#')) {
-            kept.push_str(prefix);
-        }
-        let suffix = item
-            .as_value()
-            .and_then(|value| value.decor().suffix())
-            .and_then(|raw| raw.as_str());
-        if let Some(comment) = suffix.and_then(|text| text.find('#').map(|start| &text[start..])) {
-            kept.push_str(comment.trim_end());
-            kept.push('\n');
+        push_comments(&mut kept, key.leaf_decor().prefix());
+        if let Some(value) = item.as_value() {
+            if let Value::Array(array) = value {
+                for element in array.iter() {
+                    push_comments(&mut kept, element.decor().prefix());
+                    push_comments(&mut kept, element.decor().suffix());
+                }
+                push_comments(&mut kept, Some(array.trailing()));
+            }
+            push_comments(&mut kept, value.decor().suffix());
         }
     }
     table.remove(name);
@@ -476,7 +476,9 @@ fn remove_key_keeping_comments(doc: &mut DocumentMut, name: &str) -> bool {
         return true;
     }
 
-    if let Some((mut key, _)) = table.iter_mut().nth(index) {
+    // Only a plain `key = value` line can take the comments in front of it.
+    // A table header or a dotted key renders its decoration elsewhere.
+    if let Some((mut key, Item::Value(_))) = table.iter_mut().nth(index) {
         let existing = key
             .leaf_decor()
             .prefix()
@@ -484,11 +486,27 @@ fn remove_key_keeping_comments(doc: &mut DocumentMut, name: &str) -> bool {
             .unwrap_or_default()
             .to_string();
         key.leaf_decor_mut().set_prefix(kept + &existing);
-    } else {
-        let existing = doc.trailing().as_str().unwrap_or_default().to_string();
-        doc.set_trailing(kept + &existing);
+        return true;
     }
+    let existing = doc.trailing().as_str().unwrap_or_default().to_string();
+    let separator = if existing.is_empty() || existing.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    doc.set_trailing(format!("{existing}{separator}{kept}"));
     true
+}
+
+/// Appends each comment in a piece of TOML whitespace, one per line.
+fn push_comments(kept: &mut String, raw: Option<&toml_edit::RawString>) {
+    let text = raw.and_then(|raw| raw.as_str()).unwrap_or_default();
+    for line in text.lines() {
+        if let Some(start) = line.find('#') {
+            kept.push_str(line[start..].trim_end());
+            kept.push('\n');
+        }
+    }
 }
 
 /// Writes through a temp file in the same folder, then renames it, so a
@@ -759,6 +777,63 @@ mod tests {
         fixture.unset(false, "share").expect("unset should work");
 
         assert_eq!(fixture.read_user(), "# sharing\n# on\n");
+    }
+
+    #[test]
+    fn unset_keeps_comments_inside_an_array_value() {
+        let fixture = Fixture::new(&[]);
+        fixture.write_user(
+            "transcription_command = [\n  # executable hint\n  \"whisper\",\n  \"{filepath}\", # argument hint\n]\nport = 4000\n",
+        );
+
+        fixture
+            .unset(false, "transcription_command")
+            .expect("unset should work");
+
+        assert_eq!(
+            fixture.read_user(),
+            "# executable hint\n# argument hint\nport = 4000\n"
+        );
+    }
+
+    #[test]
+    fn unset_before_a_table_or_dotted_key_keeps_the_file_parseable() {
+        let fixture = Fixture::new(&[]);
+        for rest in ["[a]\nb = 1\n", "a.b = 1\n"] {
+            fs::write(
+                &fixture.paths.project,
+                format!("# sharing\nshare = true # on\n{rest}"),
+            )
+            .expect("project config");
+
+            fixture.unset(true, "share").expect("unset should work");
+
+            let updated = fs::read_to_string(&fixture.paths.project).expect("project config");
+            let doc: DocumentMut = updated.parse().expect("result should still parse");
+            assert!(doc.get("share").is_none(), "{updated}");
+            assert!(doc.get("a").is_some(), "{updated}");
+            assert!(
+                updated.contains("# sharing\n") && updated.contains("# on\n"),
+                "{updated}"
+            );
+        }
+    }
+
+    #[test]
+    fn set_refuses_a_file_that_would_fail_at_session_start() {
+        let fixture = Fixture::new(&[]);
+        for original in [
+            "log_level = \"a=b=c\"\n",
+            "relay_url = \"http://example.com\"\n",
+        ] {
+            fixture.write_user(original);
+
+            fixture
+                .set(false, "share", "true")
+                .expect_err("the file has a setting that stops a session");
+
+            assert_eq!(fixture.read_user(), original);
+        }
     }
 
     #[test]

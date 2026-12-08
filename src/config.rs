@@ -233,13 +233,6 @@ impl Config {
 
     /// Reads every layer without stopping at a broken one, and reports where
     /// each setting comes from. CLI flags are not included.
-    pub fn inspect() -> ConfigReport {
-        let project_path = env::current_dir()
-            .map(|dir| dir.join(CONFIG_FILE_NAME))
-            .unwrap_or_else(|_| project_config_path());
-        Self::inspect_with_sources(user_config_path().as_deref(), &project_path, env::vars())
-    }
-
     pub fn inspect_with_sources<I>(
         user_config_path: Option<&Path>,
         project_config_path: &Path,
@@ -572,9 +565,23 @@ impl ConfigLayer {
     }
 }
 
-/// Checks a config file's contents the same way loading does.
+/// Checks a config file's contents the same way loading and session start do.
 pub fn validate_config_file(source: &str, path: &Path) -> Result<()> {
-    ConfigLayer::from_toml_str(source, path).map(|_| ())
+    let layer = ConfigLayer::from_toml_str(source, path)?;
+    if let Some(relay_url) = &layer.relay_url {
+        validate_relay_url(relay_url)?;
+    }
+    if let Some(log_level) = &layer.log_level
+        && let Err(error) = validate_log_filter(log_level)
+    {
+        return Err(DiscussError::ConfigError {
+            message: format!(
+                "invalid log_level {log_level:?} in {}: {error}",
+                path.display()
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Checks a log filter the same way log setup does.
@@ -686,19 +693,19 @@ fn config_parse_error(path: &Path, source: &str, error: toml::de::Error) -> Disc
     }
 }
 
-/// TOML errors can quote text from the file. When the file mentions a
+/// TOML errors can quote text from the file. When the file may set a
 /// sensitive key, keep only the location so a secret is never printed.
 pub fn redact_parse_message(source: &str, message: &str) -> String {
-    let sensitive = ConfigKey::ALL
+    // A quoted key can spell a sensitive name with \u escapes, and no other
+    // escape can produce a letter, so these two checks cover every spelling.
+    let names_sensitive_key = ConfigKey::ALL
         .into_iter()
-        .filter(|key| key.is_sensitive())
-        .find(|key| source.contains(key.name()));
-    match sensitive {
-        Some(key) => format!(
-            "details hidden because this file sets {}, which may hold a secret",
-            key.name()
-        ),
-        None => message.to_string(),
+        .any(|key| key.is_sensitive() && source.contains(key.name()));
+    if names_sensitive_key || source.contains("\\u") || source.contains("\\U") {
+        "details hidden because this file may set transcription_command, which may hold a secret"
+            .to_string()
+    } else {
+        message.to_string()
     }
 }
 
@@ -1317,6 +1324,8 @@ log_level = "warn"
             format!("transcription_command = \"whisper {secret}\"\n"),
             format!("transcription_command = [\"whisper\", 1, \"{secret}\"]\n"),
             format!("transcription_command = {{ {secret} = 1, {secret} = 2 }}\n"),
+            format!("\"transcription_\\u0063ommand\" = \"{secret}\"\n"),
+            format!("\"transcription_\\U00000063ommand\" = [1, \"{secret}\"]\n"),
         ] {
             let error = Config::from_toml_str(&source, "/tmp/discuss.config.toml")
                 .expect_err("the value is invalid");
