@@ -24,6 +24,12 @@ print("hello")
 +const answer: number = 42;
 \`\`\`
 
+\`\`\`bash
+if true; then
+  printf '%s\\n' 'works offline'
+fi
+\`\`\`
+
 \`\`\`mermaid
 flowchart LR
   A[Read] --> B[Review]
@@ -108,6 +114,7 @@ test('a copied binary serves bundled highlighting and Mermaid without external r
     await document.locator('code.language-rust .token.keyword').first().waitFor();
     await document.locator('code.language-py .token.string').first().waitFor();
     await document.locator('code.language-diff-typescript .token.inserted-sign').waitFor();
+    await document.locator('code.language-bash .token.keyword').first().waitFor();
     await document.locator('pre[data-mermaid="rendered"] svg').waitFor();
     assert.equal(await document.locator('pre[data-mermaid] .line-numbers-rows').count(), 0);
     assert.equal(await document.locator('code.language-rust .line-numbers-rows').count(), 1);

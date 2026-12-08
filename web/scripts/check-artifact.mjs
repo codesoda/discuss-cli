@@ -4,6 +4,7 @@ import { embeddedNotices } from './license-notices.ts';
 
 const artifact = new URL('../../assets/ui/index.html', import.meta.url);
 const html = await readFile(artifact, 'utf8');
+assert.ok(!html.includes('\r\n'), 'artifact must use the repository LF line endings');
 const markers = [
   '<script id="discuss-prefs"></script>',
   '<script id="discuss-initial-state"></script>',

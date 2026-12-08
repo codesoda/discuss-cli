@@ -8,7 +8,9 @@ export function embeddedNotices(): string[] {
     packages: Record<string, { dev?: boolean; version?: string }>;
   };
   function format(label: string, filename: string) {
-    const text = readFileSync(resolve(web, filename), 'utf8');
+    // Some npm notices have CRLF line endings. Match the artifact's tracked
+    // LF format without changing the notice text.
+    const text = readFileSync(resolve(web, filename), 'utf8').replaceAll('\r\n', '\n');
     if (text.includes('-->')) throw new Error(`Unsafe HTML comment in ${filename}`);
     return `<!-- ${label}\n${text}\n-->`;
   }

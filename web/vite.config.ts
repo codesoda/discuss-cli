@@ -11,6 +11,10 @@ const notices = embeddedNotices().join('\n');
 
 export default defineConfig({
   base: './',
+  // Emit literal whitespace inside grammar strings as escapes. Some Prism
+  // grammars have spaces and tabs in one pattern; do not let a minifier turn
+  // those significant characters into indentation in the generated HTML.
+  esbuild: { supported: { 'template-literal': false } },
   plugins: [react(), tailwindcss(), bundledPrismGrammars(), viteSingleFile(), {
     name: 'discuss-embedded-artifact',
     enforce: 'post',
