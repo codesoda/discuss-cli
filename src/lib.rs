@@ -17,6 +17,7 @@ pub mod block_map;
 pub mod blocks;
 pub mod cli;
 pub mod config;
+pub mod config_cli;
 pub mod diff;
 pub mod error;
 pub mod events;
@@ -89,6 +90,27 @@ where
         std::process::exit(exit::EXIT_CONFIG_ERROR);
     }
 
+    // `discuss config` runs before the config is resolved or logging starts,
+    // so a broken setting can still be listed and repaired.
+    if let Some(cli::Commands::Config(config_args)) = command {
+        let run_flags = port.is_some()
+            || no_open
+            || no_save
+            || history_dir.is_some()
+            || share
+            || no_share
+            || verdict_options.is_some()
+            || verdict_prompt.is_some();
+        if !files.is_empty() || run_flags {
+            return Err(DiscussError::ConfigError {
+                message: "`discuss config` does not accept files or review flags - run \
+                          `discuss config` on its own"
+                    .to_string(),
+            });
+        }
+        return config_cli::run(config_args);
+    }
+
     if matches!(&command, Some(cli::Commands::Pr(_))) {
         if !files.is_empty() {
             return Err(DiscussError::ConfigError {
@@ -140,6 +162,7 @@ where
         Some(cli::Commands::Diff(diff_args)) => {
             run_review_session(files, Some(diff_args), verdict_config, &config, shutdown).await
         }
+        Some(cli::Commands::Config(_)) => unreachable!("`discuss config` returns before this"),
         Some(cli::Commands::Pr(pr_args)) => {
             refuse_sharing(&config, "a pull request review")?;
             let identity = pr::GithubPrUrl::parse(&pr_args.url)?;

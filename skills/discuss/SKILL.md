@@ -127,7 +127,7 @@ Authentication is intentionally limited in v1. Upstream browser cookies belong t
 
 ### Shared sessions
 
-A session is shared when the human passes `--share`, or when their config sets `share = true`. It gets a public link so they can review from another device. **Do not add `--share` yourself** unless the human asks for it: a shared session passes through the `dis.run` relay.
+A session is shared when the human passes `--share`, or when their config sets `share = true`. It gets a public link so they can review from another device. **Do not add `--share` yourself or change the human's settings** unless they ask: a shared session passes through the `dis.run` relay. Only if they ask to share by default, run `discuss config set share true`, then verify with `discuss config`. Use `--no-share` to keep one run local. `discuss help` lists common tasks.
 
 When `session.started.payload.publicUrl` is present:
 

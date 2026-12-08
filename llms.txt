@@ -39,6 +39,8 @@ Finish review to finish the session.
 
 ## CLI
 
+`discuss help` lists common tasks and links to command-specific help.
+
 Main command:
   discuss [--port N] [--no-open] [--no-save] [--history-dir PATH] [--share|--no-share] [--verdict-options SPEC] [--verdict-prompt TEXT] FILE|HTTP(S)_URL
 
@@ -62,6 +64,10 @@ Flags:
 
 ## Configuration
 
+Run `discuss config` to see all ten effective settings, their sources, overridden layers, and config file status. It prints a report even if a layer is broken or a setting would stop a session; then it exits 2. Use `discuss config set <field> <value>` to save one user setting or `discuss config set --project <field> <value>` to save it for this directory. Use `discuss config unset [--project] <field>` to remove one saved key. These edits keep other settings and comments. A project config applies to everyone in that directory and may be committed. Environment values can take precedence; use `--no-share` to keep one run local.
+
+To share every supported review by default, ask the human first, then run `discuss config set share true` and verify with `discuss config`. Set the voice-note command as a TOML array: `discuss config set transcription_command '["whisper", "{filepath}"]'`. Its value is always shown as `<redacted>`. `history_dir` set this way cannot start with `~`.
+
 Config sources are applied in this order, with later sources winning:
   ~/.discuss/discuss.config.toml
   ./discuss.config.toml
@@ -77,6 +83,8 @@ Supported settings:
   log_level = "info"                 # optional; DISCUSS_LOG overrides it
   share = false                       # true shares every review through the relay
   relay_url = "https://dis.run"      # must be https, except for a relay on this machine
+  max_diff_bytes = 5242880           # diff size cap; 0 disables it
+  transcription_command = ["whisper", "{filepath}"]  # voice notes; redacted in config output
 
 Environment variables:
   DISCUSS_PORT
@@ -87,6 +95,7 @@ Environment variables:
   DISCUSS_LOG
   DISCUSS_SHARE
   DISCUSS_RELAY_URL
+  DISCUSS_MAX_DIFF_BYTES
 
 Example `discuss.config.toml` with an explicitly pinned port:
   port = 7777
@@ -98,8 +107,8 @@ Example `discuss.config.toml` with an explicitly pinned port:
 
 ## Runtime Model
 
-- `stdout` is reserved for JSONL events.
-- `stderr` is reserved for status and error text.
+- `stdout` is reserved for JSONL events. `discuss config` prints its listing and confirmations to stderr.
+- `stderr` is reserved for status, notes, warnings, and errors.
 - The first stdout event for a normal session is `session.started`. Existing payload fields are preserved; `apiBaseUrl`, `endpoints` (`state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` with literal `{fileId}`, `done`), and short `agentInstructions` (including the invitation to pre-annotate edited documents with `kind: "agent"` threads) are additive. Agents must retain and use those exact endpoint URLs.
 - A sole HTTP/S argument starts live mode. `session.started` includes `mode: "live"`, `upstreamUrl`, and `proxyUrl`. The proxy is a fixed-upstream loopback website origin, never a Discuss API origin; agents must not send REST mutations to it. With no explicit port, both listener ports are OS-assigned. With `--port N`, the API binds N and the proxy binds N+1, failing before readiness if either is occupied.
 - A shared session (`--share`, `share = true`, or `DISCUSS_SHARE=true`) registers with the relay before it binds, then keeps one outbound WebSocket open. `session.started` adds `publicUrl`, the link for the human; `url`, `apiBaseUrl`, and `endpoints` stay on loopback and agents keep using them. Discuss does not open a browser for a shared session, and prints one stderr line that starts with `shared review:`. The session passes through the relay over HTTPS and is not end-to-end encrypted. Anyone with the link can read, comment, reply, resolve, and finish. A remote browser cannot edit blocks, request rewrites, record voice notes, or review held changes, so a shared session applies agent edits at once. Only Markdown, diff, and image reviews can be shared: `--share` with an HTML prototype, a live URL, `pr`, or `demo` exits 2, while sharing turned on by config or environment falls back to a local review with a warning. An unreachable relay exits 1 before readiness. `--no-share` forces a local review.

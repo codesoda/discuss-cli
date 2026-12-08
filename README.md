@@ -181,7 +181,7 @@ A remote browser cannot change the machine that shares the session. Block editin
 
 Sharing works for Markdown, diff, and image reviews. `--share` with an HTML prototype, a live website, `discuss pr`, or `discuss demo` exits 2.
 
-To share every review from one machine, add `share = true` to `~/.discuss/discuss.config.toml` on that machine. Session kinds that cannot be shared then run locally with a warning. `--no-share` keeps one run local. If the relay cannot be reached, a shared run exits 1 before it starts.
+To share every review from one machine, run `discuss config set share true` on that machine. Check the effective setting with `discuss config`. Session kinds that cannot be shared then run locally with a warning. `--no-share` keeps one run local. If the relay cannot be reached, a shared run exits 1 before it starts.
 
 `session.started` adds `publicUrl` for a shared session. Agents keep using `url`, `apiBaseUrl`, and `endpoints`, which stay on loopback.
 
@@ -267,6 +267,19 @@ discuss --verdict-options 'approved:Approve|declined:Decline:negative!' plan.md
 
 Config layers, lowest to highest precedence: defaults, `~/.discuss/discuss.config.toml`, project-local `discuss.config.toml`, environment variables, CLI flags.
 
+#### See and change settings
+
+`discuss help` lists common tasks. Run `discuss config` to see all ten settings, their effective values and sources, overridden layers, and config file status. It still prints the report and exits 2 if a layer is broken or a setting would stop a review from starting.
+
+```sh
+discuss config set share true           # save to ~/.discuss/discuss.config.toml
+discuss config set --project port 4000  # save to ./discuss.config.toml
+discuss config unset share              # remove one saved key
+discuss config set transcription_command '["whisper", "{filepath}"]'
+```
+
+`set` validates before writing and preserves other settings and comments. `unset` leaves the file in place, even when the key is absent. `--project` edits the current directory's config; it applies to everyone there and may be committed. Project settings and environment variables can override a user setting. Flags such as `--no-share` override it for one run. `transcription_command` is shown as `<redacted>`; use a full path for `history_dir`, because discuss does not expand `~`.
+
 | Env var | Config key | Purpose |
 |---------|------------|---------|
 | `DISCUSS_PORT` | `port` | Fixed server port |
@@ -278,6 +291,7 @@ Config layers, lowest to highest precedence: defaults, `~/.discuss/discuss.confi
 | `DISCUSS_MAX_DIFF_BYTES` | `max_diff_bytes` | Diff size cap |
 | `DISCUSS_SHARE` | `share` | Share every review through the relay (`true` or `false`, default `false`) |
 | `DISCUSS_RELAY_URL` | `relay_url` | Relay base URL (default `https://dis.run`). Must be `https`, except for a relay on this machine |
+| — | `transcription_command` | Voice-note command as a TOML array of strings; shown as `<redacted>` in config output |
 
 ### Exit codes
 

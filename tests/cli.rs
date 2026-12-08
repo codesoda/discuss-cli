@@ -1283,3 +1283,102 @@ fn wait_with_timeout(mut child: Child, duration: Duration) -> Output {
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// Runs `discuss` with a temporary home and working directory and no
+/// `DISCUSS_*` variables from the developer's shell. Unix only: on Windows the
+/// home folder comes from the OS, not from `HOME`, so a test could write to
+/// the real profile. The unit tests in `src/config_cli.rs` cover every OS.
+#[cfg(unix)]
+fn run_config_command(temp_dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_discuss"));
+    command
+        .args(args)
+        .current_dir(temp_dir.join("project"))
+        .env("HOME", temp_dir.join("home"));
+    for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("DISCUSS_")) {
+        command.env_remove(name);
+    }
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().expect("spawn discuss binary")
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_config_sets_the_default_shows_its_source_and_reports_overrides() {
+    let temp_dir = tempdir().expect("tempdir should be created");
+    fs::create_dir(temp_dir.path().join("home")).expect("home dir should be created");
+    fs::create_dir(temp_dir.path().join("project")).expect("project dir should be created");
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("output should be utf-8");
+
+    let set = run_config_command(temp_dir.path(), &["config", "set", "share", "true"], &[]);
+    assert_eq!(set.status.code(), Some(0), "{}", text(set.stderr.clone()));
+    assert!(text(set.stderr.clone()).contains("share is now true (user config)"));
+    assert_eq!(
+        fs::read_to_string(temp_dir.path().join("home/.discuss/discuss.config.toml"))
+            .expect("user config should be written"),
+        "share = true\n"
+    );
+
+    let shown = run_config_command(temp_dir.path(), &["config"], &[]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert!(
+        shown.stdout.is_empty(),
+        "stdout is reserved for JSON events"
+    );
+    let stdout = text(shown.stderr);
+    let share = stdout
+        .lines()
+        .find(|line| line.starts_with("share "))
+        .expect("share row");
+    assert!(
+        share.contains("true") && share.ends_with("user config"),
+        "{share}"
+    );
+
+    let overridden =
+        run_config_command(temp_dir.path(), &["config"], &[("DISCUSS_SHARE", "false")]);
+    let stdout = text(overridden.stderr);
+    assert!(stdout.contains("environment (DISCUSS_SHARE), overrides user config"));
+
+    let with_file = run_config_command(temp_dir.path(), &["notes.md", "config"], &[]);
+    assert_eq!(with_file.status.code(), Some(2));
+    assert!(text(with_file.stderr).contains("`discuss config` does not accept files"));
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_config_reports_a_broken_setting_and_unset_repairs_it() {
+    let temp_dir = tempdir().expect("tempdir should be created");
+    fs::create_dir(temp_dir.path().join("home")).expect("home dir should be created");
+    fs::create_dir(temp_dir.path().join("project")).expect("project dir should be created");
+    fs::write(
+        temp_dir.path().join("project/discuss.config.toml"),
+        "# pinned for this repo\nport = 0\n",
+    )
+    .expect("project config should be written");
+
+    let broken = run_config_command(temp_dir.path(), &["config"], &[]);
+    assert_eq!(broken.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("FIELD"));
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("discuss config unset"));
+
+    let repaired = run_config_command(
+        temp_dir.path(),
+        &["config", "unset", "--project", "port"],
+        &[],
+    );
+    assert_eq!(repaired.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(temp_dir.path().join("project/discuss.config.toml"))
+            .expect("project config stays"),
+        "# pinned for this repo\n"
+    );
+    assert_eq!(
+        run_config_command(temp_dir.path(), &["config"], &[])
+            .status
+            .code(),
+        Some(0)
+    );
+}

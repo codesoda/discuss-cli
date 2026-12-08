@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `discuss help` groups common tasks, including ways to share and manage settings.
+- `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
+
 ### Fixed
 
+- Config load errors no longer print a `transcription_command` value.
 - **HTML threads show a short label** — the sidebar now shows just the clicked element and its text, like `div.step (4) “2 · After skip 3”`, on one line. The CSS selector and full page path no longer crowd the thread header. Agents still get both in the thread payload.
 
 ## [0.14.0] - 2026-12-07

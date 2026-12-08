@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-const HELP_FOOTER: &str = "\
+macro_rules! help_footer {
+    () => {
+        "\
 Exit codes:
   0  Clean exit (Done, or update completed)
   1  Generic failure (file not found, render error, etc.)
@@ -11,7 +13,54 @@ Exit codes:
   5  Interrupted (Ctrl+C)
 
 Docs: https://github.com/codesoda/discuss-cli
-LLM ref: https://github.com/codesoda/discuss-cli/blob/main/llms.txt";
+LLM ref: https://github.com/codesoda/discuss-cli/blob/main/llms.txt"
+    };
+}
+
+/// Shown by `discuss -h`.
+const HELP_FOOTER: &str = concat!(
+    "Run `discuss help` for common tasks with examples.\n\n",
+    help_footer!()
+);
+
+/// Shown by `discuss help`, `discuss --help` and bare `discuss`. It is grouped
+/// by what the user wants to do, so an agent can start here without knowing
+/// the command names.
+const LONG_HELP_FOOTER: &str = concat!(
+    "\
+Common tasks:
+  Review files with your agent
+    discuss plan.md                         one markdown file
+    discuss plan.md notes.md mock.png       several files in one session
+    cat notes.md | discuss -                markdown from stdin
+  Review a git diff (see `discuss help diff`)
+    discuss diff                            staged changes
+    discuss diff --unstaged                 working tree changes
+    discuss diff main...feature             a commit range
+  Review a GitHub pull request privately before publishing (see `discuss help pr`)
+    discuss pr https://github.com/OWNER/REPO/pull/123
+  Review an HTML prototype or a running website
+    discuss mock.html
+    discuss http://localhost:3000
+  Share a review so another device can open it
+    discuss --share plan.md                 share this review
+    discuss config set share true           share every review by default
+    discuss config                          check which setting discuss uses
+    discuss --no-share plan.md              keep this review on this machine
+  See and change settings (see `discuss help config` for every setting)
+    discuss config                          show each setting, its value and its source
+    discuss config set share true           save it in ~/.discuss/discuss.config.toml
+    discuss config set --project port 4000  save it in ./discuss.config.toml for this directory
+    discuss config unset share              remove a saved setting
+  Try discuss without an agent
+    discuss demo
+  Update discuss
+    discuss update --check                  check for a newer release
+    discuss update                          install it
+
+",
+    help_footer!()
+);
 
 #[derive(Debug, Parser)]
 #[command(
@@ -20,7 +69,7 @@ LLM ref: https://github.com/codesoda/discuss-cli/blob/main/llms.txt";
     about = "Launch a live bidirectional document or website review session.",
     subcommand_precedence_over_arg = true,
     after_help = HELP_FOOTER,
-    after_long_help = HELP_FOOTER
+    after_long_help = LONG_HELP_FOOTER
 )]
 pub struct Args {
     #[arg(
@@ -125,6 +174,98 @@ With --port N, demo reserves loopback ports N through N+4. Without it, the OS as
 five ports. Top-level flags must come first: `discuss --port 4000 --no-open demo`."
     )]
     Demo,
+
+    #[command(
+        about = "Show discuss settings and where they come from, or change them.",
+        long_about = CONFIG_LONG_ABOUT,
+        after_help = CONFIG_EXAMPLES,
+        after_long_help = CONFIG_EXAMPLES
+    )]
+    Config(ConfigArgs),
+}
+
+const CONFIG_LONG_ABOUT: &str = "\
+Show discuss settings and where they come from, or change them.
+
+Settings come from these layers, lowest precedence first: defaults, the user config
+(~/.discuss/discuss.config.toml), the project config (./discuss.config.toml in the current
+directory), DISCUSS_* environment variables, and then command-line flags for one run.
+
+`discuss config` shows each setting, the value discuss uses, and where it comes from.
+`discuss config set` and `discuss config unset` change the user config, or the project config
+with --project. They check the value first, and keep other settings and comments. A project
+config applies to everyone who runs discuss in that directory, and may be committed.
+
+Settings:
+  share                  true or false: share every review through the relay (DISCUSS_SHARE)
+  relay_url              relay base URL, default https://dis.run (DISCUSS_RELAY_URL)
+  port                   fixed port for the review server (DISCUSS_PORT)
+  auto_open              true or false: open the browser at start (DISCUSS_AUTO_OPEN)
+  idle_timeout_secs      seconds of quiet before suggesting Done, 0 turns it off
+                         (DISCUSS_IDLE_TIMEOUT_SECS)
+  history_dir            folder for review history archives (DISCUSS_HISTORY_DIR)
+  no_save                true or false: skip history archives (DISCUSS_NO_SAVE)
+  log_level              log filter such as info or debug (DISCUSS_LOG)
+  max_diff_bytes         diff size cap in bytes, 0 turns it off (DISCUSS_MAX_DIFF_BYTES)
+  transcription_command  voice-note command as a TOML array of strings; it may hold a
+                         secret, so discuss shows it as <redacted>";
+
+const CONFIG_EXAMPLES: &str = "\
+Examples:
+  discuss config                          show every setting and its source
+  discuss config set share true           share every review by default
+  discuss config set --project port 4000  use port 4000 in this directory only
+  discuss config set transcription_command '[\"whisper\", \"{filepath}\"]'
+  discuss config unset share              go back to the default
+  discuss --no-share plan.md              keep one review local while share = true";
+
+#[derive(Debug, clap::Args)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub action: Option<ConfigAction>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    #[command(
+        about = "Save one setting in the user config, or the project config with --project.",
+        after_help = CONFIG_EXAMPLES
+    )]
+    Set {
+        #[arg(
+            long,
+            help = "Write ./discuss.config.toml in the current directory instead of the user config"
+        )]
+        project: bool,
+
+        #[arg(value_name = "FIELD", help = "Setting name, such as share or port")]
+        field: String,
+
+        #[arg(
+            value_name = "VALUE",
+            required = true,
+            num_args = 1..,
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "New value; quote a value that contains spaces"
+        )]
+        value: Vec<String>,
+    },
+
+    #[command(
+        about = "Remove one setting from the user config, or the project config with --project.",
+        after_help = CONFIG_EXAMPLES
+    )]
+    Unset {
+        #[arg(
+            long,
+            help = "Edit ./discuss.config.toml in the current directory instead of the user config"
+        )]
+        project: bool,
+
+        #[arg(value_name = "FIELD", help = "Setting name, such as share or port")]
+        field: String,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -657,6 +798,130 @@ mod tests {
                 help.contains(expected),
                 "expected update help to contain {expected:?}\n{help}"
             );
+        }
+    }
+
+    #[test]
+    fn parses_config_subcommands() {
+        let args = Args::try_parse_from(["discuss", "config"]).expect("config should parse");
+        assert!(matches!(
+            args.command,
+            Some(Commands::Config(ConfigArgs { action: None }))
+        ));
+
+        let args = Args::try_parse_from(["discuss", "config", "set", "--project", "share", "true"])
+            .expect("config set should parse");
+        let Some(Commands::Config(ConfigArgs {
+            action:
+                Some(ConfigAction::Set {
+                    project,
+                    field,
+                    value,
+                }),
+        })) = args.command
+        else {
+            panic!("expected config set");
+        };
+        assert!(project);
+        assert_eq!(field, "share");
+        assert_eq!(value, ["true"]);
+
+        let args = Args::try_parse_from(["discuss", "config", "unset", "--project", "port"])
+            .expect("config unset should parse");
+        assert!(matches!(
+            args.command,
+            Some(Commands::Config(ConfigArgs {
+                action: Some(ConfigAction::Unset { project: true, ref field }),
+            })) if field == "port"
+        ));
+    }
+
+    #[test]
+    fn config_set_collects_unquoted_values_instead_of_echoing_them() {
+        let args = Args::try_parse_from([
+            "discuss",
+            "config",
+            "set",
+            "transcription_command",
+            "whisper",
+            "--api-key",
+            "SECRET",
+        ])
+        .expect("extra words are collected, then rejected by discuss without echoing them");
+        let Some(Commands::Config(ConfigArgs {
+            action: Some(ConfigAction::Set { value, .. }),
+        })) = args.command
+        else {
+            panic!("expected config set");
+        };
+        assert_eq!(value, ["whisper", "--api-key", "SECRET"]);
+    }
+
+    #[test]
+    fn config_set_requires_a_value() {
+        assert!(Args::try_parse_from(["discuss", "config", "set", "share"]).is_err());
+    }
+
+    #[test]
+    fn a_file_path_named_config_is_still_reviewed() {
+        let args = Args::try_parse_from(["discuss", "./config"]).expect("path should parse");
+        assert!(args.command.is_none());
+        assert_eq!(args.files, [PathBuf::from("./config")]);
+    }
+
+    /// The issue's acceptance check: from "share my reviews by default", an
+    /// agent that starts at `discuss help` finds how to set the default, check
+    /// it, and keep one review local, and finds the other common tasks.
+    #[test]
+    fn long_help_groups_common_tasks_with_runnable_examples() {
+        let help = Args::command().render_long_help().to_string();
+
+        for expected in [
+            "Common tasks:",
+            "discuss config set share true",
+            "discuss config ",
+            "discuss --no-share plan.md",
+            "discuss config set --project",
+            "discuss config unset share",
+            "discuss diff",
+            "discuss pr https://github.com/OWNER/REPO/pull/123",
+            "discuss http://localhost:3000",
+            "discuss demo",
+            "discuss update",
+            "discuss help config",
+        ] {
+            assert!(
+                help.contains(expected),
+                "expected long help to contain {expected:?}\n{help}"
+            );
+        }
+
+        let short = Args::command().render_help().to_string();
+        assert!(short.contains("Run `discuss help` for common tasks"));
+    }
+
+    #[test]
+    fn config_help_lists_every_setting_and_the_precedence() {
+        let mut command = Args::command();
+        let config = command
+            .find_subcommand_mut("config")
+            .expect("config subcommand should exist");
+        let help = config.render_long_help().to_string();
+
+        for key in crate::config::ConfigKey::ALL {
+            assert!(help.contains(key.name()), "missing {}\n{help}", key.name());
+            if let Some(name) = key.env_var() {
+                assert!(help.contains(name), "missing {name}\n{help}");
+            }
+        }
+        for expected in [
+            "~/.discuss/discuss.config.toml",
+            "./discuss.config.toml",
+            "lowest precedence first",
+            "<redacted>",
+            "--no-share",
+        ] {
+            assert!(help.contains(expected), "missing {expected:?}\n{help}");
         }
     }
 }
