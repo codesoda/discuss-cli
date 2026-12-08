@@ -437,7 +437,6 @@ Use the exact `session.started.payload.endpoints` value wherever a mapped key ex
 | GET | `/api/state` | — | Full snapshot: threads, replies, takes, drafts, verdictConfig, `fileSourceVersions` |
 | GET | `/api/events` | — | SSE stream (alternative to stdout) |
 | GET | `/api/files/{fileId}/raw` | — | Startup-stable bytes for an image file |
-| GET | `/api/files/{fileId}/download` | — | The file's current content as an attachment named after the file (used by the page's Download file button) |
 | GET | `/files/{fileId}` | — | Served HTML prototype document |
 | POST | `/api/anchors/resolve` | `{fileId?, detachedThreadIds, sourceVersion?}` | Browser reports detached HTML anchors; stale file version returns `409 stale_source_version` |
 | GET | `/api/files/{fileId}/blocks` | — | Server's commentable-block segmentation `{fileId, sourceVersion, blocks: [{index, snippet, breadcrumb}]}` for computing anchors (markdown/diff only) |

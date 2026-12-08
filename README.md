@@ -315,7 +315,6 @@ Agents should use the exact URLs in `session.started.payload.endpoints` rather t
 | `GET` | `/api/events` | SSE event stream |
 | `GET` | `/api/version` | Cached, non-fatal update check with release notes for every newer stable GitHub release |
 | `GET` | `/api/files/{fileId}/raw` | Raw bytes for an image file |
-| `GET` | `/api/files/{fileId}/download` | The file's current content as a download under its own name; the page's **Download file** button uses it |
 | `GET` | `/files/{fileId}` | Served HTML prototype with inspector/base injection |
 | `GET` | `/files/{fileId}/assets/{*path}` | Sandboxed relative prototype asset |
 | `POST` | `/api/anchors/resolve` | Report detached HTML element anchors; optional `sourceVersion` rejects stale reports with `409 stale_source_version` |
