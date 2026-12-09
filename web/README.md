@@ -1,6 +1,6 @@
 # Discuss review UI
 
-Open `/?ui=next` to preview the new UI for Markdown, diffs, images, HTML prototypes and live websites. The default page, GitHub pull request reviews and demo sessions still use `discuss.html`. The Rust server renders and stamps the document, seeds review state and preferences, and serves the built UI. The preview uses the same REST API and review WebSocket as the default page.
+Open `/?ui=next` to preview the new UI in any review mode, including pull request reviews and all three offline demo scenarios. The default URL still uses `discuss.html`. The Rust server renders and stamps the document, seeds review state and preferences, and serves the built UI. The preview uses the same REST API and review WebSocket as the default page.
 
 ## Build and test
 
@@ -16,7 +16,7 @@ cargo build
 
 Commit `assets/ui/index.html` with the source changes. `build` type-checks the UI and emits one HTML file with inlined CSS and JavaScript. The artifact check validates the server injection markers and their order, and checks the embedded notices. The drift check compares two builds to the checked-in artifact. Cargo and installed binaries use this artifact directly and do not require Node, a web dev server, or registry access.
 
-Run `node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs` for the frontend state tests. Set `PLAYWRIGHT_MODULE` to your Playwright package's `index.mjs`, then run `node --test web/tests/{markdown-anchors,review-diff,review-image,review-voice}.test.mjs tests/browser/review-ui-assets.mjs` for the browser checks. Set `CHROME_BIN` only if not using the matching Playwright Chromium install.
+Run `node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs` for the frontend state tests. Set `PLAYWRIGHT_MODULE` to your Playwright package's `index.mjs`, then run `node --test web/tests/{markdown-anchors,review-diff,review-image,review-voice}.test.mjs tests/browser/{review-ui-assets,review-pr-demo-preview}.mjs` for the browser checks. The demo check verifies the exact PR publication preview and local simulation without publishing to GitHub. Set `CHROME_BIN` only if not using the matching Playwright Chromium install.
 
 Run `DISCUSS_SHARED_BROWSER=1 cargo test --test relay shared_browser -- --nocapture` with the same browser environment to check two shared viewers through the loopback fixture. It does not contact a deployed relay.
 

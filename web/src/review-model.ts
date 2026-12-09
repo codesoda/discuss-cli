@@ -2,6 +2,8 @@ import { reviewJson, threadApiPath } from './review-api.ts';
 import { imageBreadcrumb, sameImageAnchor, type ElementAnchor, type ImageAnchor } from './review-anchors.ts';
 import { createDraftQueue, draftKey, type DraftTarget } from './review-drafts.ts';
 import { createSessionSync } from './session-sync.ts';
+import type { PrPublicationResult, PrSession } from './review-pr-state.ts';
+import type { DemoScenarioLink } from './review-demo';
 
 export interface ReviewFile { id: string; path: string; kind: 'markdown' | 'diff' | 'image' | 'html' }
 export interface ReviewThread {
@@ -26,6 +28,8 @@ export interface ReviewSnapshot {
   reviewRevision: number;
   fileSourceVersions?: Record<string, number>;
   verdictConfig?: VerdictConfig | null;
+  prSession?: PrSession | null;
+  demoScenarios?: DemoScenarioLink[] | null;
   sharedSession?: boolean;
   voiceNotesEnabled?: boolean;
   reviewComplete?: boolean;
@@ -67,6 +71,14 @@ function isSourceUpdate(value: EventPayload): value is EventPayload & SourceUpda
   return typeof value.fileId === 'string' && (value.kind === 'html' || typeof value.markdown === 'string')
     && typeof value.renderedHtml === 'string' && typeof value.sourceVersion === 'number'
     && Array.isArray(value.threadAnchors) && Array.isArray(value.orphanedThreadIds);
+}
+
+function isSuccessfulPublication(value: unknown): value is PrPublicationResult {
+  if (!value || typeof value !== 'object') return false;
+  return 'status' in value && value.status === 'succeeded' && 'requestId' in value && typeof value.requestId === 'string'
+    && 'replies' in value && Array.isArray(value.replies)
+    && 'completedOperations' in value && Array.isArray(value.completedOperations)
+    && 'unknownOperations' in value && Array.isArray(value.unknownOperations);
 }
 
 function isActivity(value: EventPayload): value is EventPayload & ReviewActivity {
@@ -211,6 +223,14 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     if (kind === 'session.done') { end(); return; }
     if (kind === 'source.updated') {
       if (isSourceUpdate(payload)) applySourceUpdated(payload);
+      return;
+    }
+    if (kind.startsWith('pr.') && server.prSession) {
+      if (kind === 'pr.publication.succeeded' && isSuccessfulPublication(payload.result)) {
+        // The listener shuts down after publication. Don't depend on one last HTTP read.
+        server = { ...server, prSession: { ...server.prSession, phase: 'published', publicationResult: payload.result } };
+        end();
+      } else sync.requestReconcile();
       return;
     }
     if (kind.startsWith('proposal.')) {

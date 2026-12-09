@@ -2,9 +2,10 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { Button } from './siteplane/components/button';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from './siteplane/components/menu';
 import { Sheet, SheetPopup, SheetTitle } from './siteplane/components/sheet';
+import { ReviewVersion } from './review-version';
 import './review-layout.css';
 
-export type ReviewFile = { id: string; path: string; openThreadCount: number; viewed?: boolean };
+export type ReviewFile = { id: string; path: string; kind?: string; openThreadCount?: number; viewed?: { viewedAt: string; headSha: string } };
 export type ReviewPanel = 'files' | 'threads' | null;
 export type ReviewLayoutHandle = { openPanel(panel: Exclude<ReviewPanel, null>): void; closePanel(): void };
 export type ReviewLayoutProps = {
@@ -19,6 +20,11 @@ export type ReviewLayoutProps = {
   onFinish(): void;
   finishing: boolean;
   verdictRequired: boolean;
+  finishText?: string;
+  finishDisabled?: boolean;
+  headerExtra?: ReactNode;
+  completionNotice?: ReactNode;
+  showVersion?: boolean;
   complete: boolean;
   filesCollapsed: boolean;
   onFilesCollapsedChange(collapsed: boolean): void;
@@ -48,16 +54,34 @@ function fileTree(files: ReviewFile[]) {
       const path = node.path ? `${node.path}/${part}` : part;
       if (!node.children.has(part)) node.children.set(part, { name: part, path, children: new Map(), count: 0 });
       node = node.children.get(part)!;
-      node.count += file.openThreadCount;
+      node.count += file.openThreadCount ?? 0;
     }
     node.file = file;
   }
   return root;
 }
 
+function orderedChildren(node: TreeNode) {
+  return [...node.children.values()].sort((a, b) => Number(!a.file) - Number(!b.file)
+    || Number(b.file?.id === 'pr-overview') - Number(a.file?.id === 'pr-overview') || a.name.localeCompare(b.name));
+}
+
+/** PR advancement uses the same depth-first order even when folders are collapsed. */
+export function reviewFileOrder(files: ReviewFile[]): string[] {
+  const walk = (node: TreeNode): string[] => orderedChildren(node).flatMap(child => child.file ? [child.file.id] : walk(child));
+  return walk(fileTree(files));
+}
+
+function viewedMarker(viewed: NonNullable<ReviewFile['viewed']>) {
+  return <svg className="review-file-viewed" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" aria-hidden="true">
+    <title>{`Viewed ${viewed.viewedAt} at ${viewed.headSha.slice(0, 12)}`}</title>
+    <path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8Z" /><circle cx="8" cy="8" r="2" />
+  </svg>;
+}
+
 export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(function ReviewLayout({
   files, activeFileId, onSelectFile, document: documentSlot, documentTools, documentBanner, threads, composer, onFinish,
-  finishing, verdictRequired, complete, filesCollapsed: rail, onFilesCollapsedChange,
+  finishing, verdictRequired, finishText, finishDisabled, headerExtra, completionNotice, showVersion, complete, filesCollapsed: rail, onFilesCollapsedChange,
   threadPaneWidth, onThreadPaneWidthChange, onOpenSettings, theme, onThemeChange, toolbar, panel, onPanelChange,
 }, ref) {
   const [internalPanel, setInternalPanel] = useState<ReviewPanel>(null);
@@ -125,7 +149,7 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
     return next;
   });
   function renderNodes(node: TreeNode, depth = 0): ReactNode {
-    return [...node.children.values()].sort((a, b) => Number(!a.file) - Number(!b.file) || a.name.localeCompare(b.name)).map(child => {
+    return orderedChildren(node).map(child => {
       const folder = child.children.size > 0 && !child.file;
       const hidden = collapsed.has(child.path);
       return <li key={child.path}>
@@ -136,12 +160,14 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
           {child.count > 0 && <span className="review-tree-count" aria-label={`${child.count} open threads`}>{child.count}</span>}
         </button> : <button type="button" className="review-tree-row" style={{ paddingInlineStart: 12 + depth * 16 }}
           aria-current={child.file?.id === activeFileId ? 'page' : undefined} title={child.path}
-          aria-label={`${child.path}${child.count ? `, ${child.count} open threads` : ''}`}
+          aria-label={`${child.path}${child.file?.kind && child.file.kind !== 'markdown' ? `, ${child.file.kind}` : ''}${child.count ? `, ${child.count} open threads` : ''}${child.file?.viewed ? ', viewed' : ''}`}
           onClick={() => chooseFile(child.file!.id)}>
           <span aria-hidden="true">▤</span>
           <span className="review-tree-name">{basename(child.name)}
             {isAbsolute(child.name) && <small className="review-tree-path">{child.name.slice(0, -basename(child.name).length - 1)}</small>}
           </span>
+          {child.file?.kind && child.file.kind !== 'markdown' && <span className="review-tree-kind" aria-hidden="true">{child.file.kind}</span>}
+          {child.file?.viewed && viewedMarker(child.file.viewed)}
           {child.count > 0 && <span className="review-tree-count" aria-hidden="true">{child.count}</span>}
         </button>}
         {folder && !hidden && <ul>{renderNodes(child, depth + 1)}</ul>}
@@ -150,7 +176,7 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
   }
   const filesContent = <nav aria-label="Files" className="review-tree"><ul>{renderNodes(tree)}</ul></nav>;
   const single = files.length < 2;
-  const finishLabel = complete ? 'Finished ✓' : finishing ? 'Sending…' : narrow ? 'Done' : verdictRequired ? 'Finish review…' : 'Finish review';
+  const finishLabel = complete ? 'Finished ✓' : finishText ?? (finishing ? 'Sending…' : narrow ? 'Done' : verdictRequired ? 'Finish review…' : 'Finish review');
   function setPaneWidth(pane: 'files' | 'threads', width: number) {
     if (pane === 'files') setFileWidth(clampFiles(width));
     else setThreadWidth(clampThreads(width));
@@ -198,13 +224,15 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
           <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.5.06-.5.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.13 0 0 .67-.21 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.11.16 1.93.08 2.13.51.56.82 1.28.82 2.15 0 3.08-1.88 3.76-3.67 3.95.29.25.54.74.54 1.49l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>
         </a>
         <Button type="button" variant="ghost" size="sm" aria-label="Settings" title="Settings" onClick={onOpenSettings}>⚙</Button>
+        {showVersion && !narrow && <ReviewVersion />}
       </div>
       <span className="review-current-file" title={activeFile?.path}>{activeFile ? basename(activeFile.path) : 'Review'}</span>
+      {headerExtra && <div className="review-header-extra">{headerExtra}</div>}
       <div className="review-header-actions">
         <div className="review-desktop-toolbar">{toolbar}</div>
         {!single && <Button ref={filesTrigger} type="button" className="review-mobile-action" onClick={() => changePanel('files')} aria-label="Files" disabled={complete}>Files</Button>}
         <Button ref={threadsTrigger} type="button" className="review-mobile-action" onClick={() => changePanel('threads')} aria-label="Threads" disabled={complete}>Threads</Button>
-        <Button id="finish-review" type="button" className="review-done" onClick={onFinish} disabled={complete || finishing}>{finishLabel}</Button>
+        <Button id="finish-review" type="button" className="review-done" onClick={onFinish} disabled={complete || finishing || finishDisabled}>{finishLabel}</Button>
         <Menu>
           <MenuTrigger render={<Button type="button" className="review-overflow" aria-label="More options" />}>More</MenuTrigger>
           <MenuPopup align="end">
@@ -218,7 +246,7 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
         </Menu>
       </div>
     </header>
-    {complete && <div id="done-banner" role="status" className="review-complete"><strong>Review complete</strong> · You can close this tab.</div>}
+    {complete && <div id="done-banner" role="status" className="review-complete">{completionNotice ?? <><strong>Review complete</strong> · You can close this tab.</>}</div>}
     <div className="review-panes" inert={complete}>
       {!single && <aside className="review-files-pane" aria-label="Files">
         <div className="review-files-header">
@@ -228,8 +256,9 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
         </div>
         {!rail && filesContent}
         {rail && <nav aria-label="Files">{files.map(file => <button key={file.id} type="button" className="review-rail-file"
-          title={file.path} aria-label={file.path} aria-current={file.id === activeFileId ? 'page' : undefined}
-          disabled={complete} onClick={() => chooseFile(file.id)}>▤{file.openThreadCount > 0 && <small>{file.openThreadCount}</small>}</button>)}</nav>}
+          title={file.path} aria-label={`${file.path}${file.viewed ? ', viewed' : ''}`} aria-current={file.id === activeFileId ? 'page' : undefined}
+          disabled={complete} onClick={() => chooseFile(file.id)}>▤{file.viewed && viewedMarker(file.viewed)}
+          {!!file.openThreadCount && <small>{file.openThreadCount}</small>}</button>)}</nav>}
       </aside>}
       {!single && !rail && separator('files')}
       <main className="review-reading" aria-label="Document">
