@@ -59,9 +59,13 @@
 .review-tree-row[aria-current='page'] { font-weight: 600; }
 .review-tree-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review-tree-path { display: none; }
+.review-tree-kind { margin-inline-start: auto; padding: 0 3px; color: var(--review-muted); background: var(--review-active); border-radius: 2px; font-size: 10px; text-transform: uppercase; }
+.review-tree-kind ~ .review-tree-count { margin-inline-start: 0; }
 .review-tree-count { margin-inline-start: auto; color: var(--review-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .review-rail-file { display: block; margin: 6px; width: 36px; height: 34px; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
 .review-rail-file small { margin-inline-start: 2px; }
+.review-file-viewed { display: inline-block; flex: none; color: var(--review-muted); }
+.review-rail-file .review-file-viewed { width: 10px; margin-inline-start: 1px; }
 .review-separator { grid-row: 1; min-width: 0; cursor: col-resize; touch-action: none; z-index: 1; background: transparent; }
 .review-separator-files { grid-column: 1; justify-self: end; width: 6px; }
 .review-separator-threads { grid-column: 3; border-inline-end: 1px solid var(--review-line); }
@@ -90,6 +94,10 @@
 @media (max-width: 1023px) {
   .review-layout { --review-header-height: calc(56px + env(safe-area-inset-top)); }
   .review-header { padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); gap: 8px; }
+  .review-layout:has(.review-header-extra) { --review-header-height: calc(106px + env(safe-area-inset-top)); }
+  .review-header:has(.review-header-extra) { display: grid; grid-template: 52px 44px / minmax(0, 1fr) auto; row-gap: 0; }
+  .review-header-extra { grid-area: 2 / 1 / 3 / 3; min-width: 0; }
+  .review-header:has(.review-header-extra) .review-header-actions { grid-area: 1 / 2; }
   .review-brand, .review-desktop-toolbar { display: none; }
   .review-current-file { display: block; }
   .review-header-actions { gap: 2px; }

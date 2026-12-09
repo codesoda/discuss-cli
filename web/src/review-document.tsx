@@ -1,4 +1,5 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from './siteplane/components/button';
 import { anchorBreadcrumb, anchorElement, anchorIndex, anchorSnippet, closestAnchor, selectedAnchorRange, type AnchorRange } from './markdown-anchors';
 import { highlightReviewCode } from './review-prism';
@@ -41,6 +42,7 @@ interface ReviewDocumentProps {
   onEditBlock?(target: HTMLElement, index: number): void;
   onDocumentPrepared?(): void;
   proposalPreview?: ReviewProposalPreview;
+  diffFileAction?: ReactNode;
   threads: readonly AnchoredThread[];
   activeThreadId?: string;
   imageDraft?: ImageAnchor;
@@ -223,7 +225,7 @@ function updateProposalPreview(root: Element, preview: ReviewProposalPreview) {
 
 /** Keep the server-owned document isolated from React's reconciliation. */
 export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, threads, activeThreadId, complete, foldSections,
-  editing = false, onEditBlock, onDocumentPrepared, proposalPreview, imageDraft, onComment, onImageComment, onOpenThread }: ReviewDocumentProps) {
+  editing = false, onEditBlock, onDocumentPrepared, proposalPreview, diffFileAction, imageDraft, onComment, onImageComment, onOpenThread }: ReviewDocumentProps) {
   const host = useRef<HTMLDivElement>(null);
   const node = useRef<HTMLElement>(null);
   const imageReview = useRef<ImageReviewHandle | null>(null);
@@ -231,6 +233,7 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
   const callbacks = useRef({ onImageComment, onOpenThread, onDocumentPrepared });
   callbacks.current = { onImageComment, onOpenThread, onDocumentPrepared };
   const [selection, setSelection] = useState<ReturnType<typeof selectedAnchorRange>>(null);
+  const [diffActionHost, setDiffActionHost] = useState<HTMLElement | null>(null);
   useImperativeHandle(ref, () => ({ jumpTo(index) {
     const target = node.current && anchorElement(node.current, index);
     if (!(target instanceof HTMLElement)) return false;
@@ -264,6 +267,7 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
     // A remote refresh changes only source-owned DOM. Clear any selection that
     // belonged to the previous set of anchors, without touching native selection.
     setSelection(null);
+    setDiffActionHost(null);
     if (kind === 'image') {
       const image = installImageReview(section, {
         onComment: anchor => callbacks.current.onImageComment(anchor),
@@ -272,7 +276,17 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
       imageReview.current = image;
       return () => { image?.dispose(); imageReview.current = null; };
     }
-    if (kind === 'diff') prepareReviewDiff(section);
+    if (kind === 'diff') {
+      prepareReviewDiff(section);
+      const heading = section.querySelector('.review-diff-file-heading');
+      if (heading) {
+        const actionHost = section.ownerDocument.createElement('span');
+        actionHost.className = 'review-diff-file-action';
+        actionHost.dataset.discussDecoration = '';
+        heading.append(actionHost);
+        setDiffActionHost(actionHost);
+      }
+    }
     if (foldSections) foldHeadingSections(section);
     highlightReviewCode(section);
     mountCodeLineControls(section);
@@ -392,6 +406,7 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
 
   return <>
     <div className="review-document" ref={host} onClick={onClick} onKeyDown={onKeyDown} />
+    {diffActionHost && diffFileAction && createPortal(diffFileAction, diffActionHost)}
     {selection && !complete && !editing && <Button className="review-selection-action" size="sm" type="button"
       style={{ inlineSize: 160, top: Math.min(window.innerHeight - 52, Math.max(8, selection.rect.bottom + 6)),
         left: Math.min(window.innerWidth - 166, Math.max(6, selection.rect.right - 160)) }}

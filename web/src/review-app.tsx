@@ -6,7 +6,11 @@ import { ReviewDocument, type DocumentAnchor, type ReviewDocumentHandle } from '
 import { useReviewEditing } from './review-editing';
 import { useReviewProposals } from './review-proposals';
 import { draftKey, type DraftTarget } from './review-drafts';
-import { ReviewLayout, type ReviewLayoutHandle, type ReviewPanel } from './review-layout';
+import { ReviewLayout, reviewFileOrder, type ReviewLayoutHandle, type ReviewPanel } from './review-layout';
+import { ReviewDemo } from './review-demo';
+import { useReviewPrControls } from './review-pr-controls';
+import { useReviewPrPublication } from './review-pr-publication';
+import { viewedForHead } from './review-pr-state';
 import { ReviewPrototype, type PrototypeSelection, type PrototypeSelectionState, type ReviewPrototypeHandle } from './review-prototype';
 import { useReviewVoice } from './review-voice';
 import { createReviewModel, type ReviewSnapshot, type ReviewThread, type VerdictSelection } from './review-model';
@@ -54,7 +58,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   const [settings, setSettings] = useState(false);
   const [verdict, setVerdict] = useState(false);
   const [announcement, setAnnouncement] = useState('');
-  const [inspect, setInspect] = useState(false);
+  const [inspect, setInspect] = useState(() => seed.files[0]?.kind === 'html');
   const [proposalSignal, setProposalSignal] = useState(0);
   const [prototypeStatus, setPrototypeStatus] = useState<PrototypeSelectionState>('ready');
   const layout = useRef<ReviewLayoutHandle>(null);
@@ -74,17 +78,25 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     },
   }));
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot);
-  const complete = snapshot.reviewComplete === true;
+  const prSession = snapshot.prSession;
+  const prPublished = prSession?.phase === 'published';
+  const complete = snapshot.reviewComplete === true || prPublished;
+  const prLoading = prSession?.phase === 'loading';
+  const isDemo = !!snapshot.demoScenarios?.length;
   const activeFile = snapshot.files.find(file => file.id === fileId);
   const fileVersion = snapshot.fileSourceVersions?.[fileId] ?? snapshot.sourceVersion;
   const local = snapshot.sharedSession !== true;
-  const canEdit = local && !complete && activeFile?.kind === 'markdown';
+  const canEdit = local && !complete && !prLoading && activeFile?.kind === 'markdown';
   const editing = canEdit && prefs.editMode === true;
   const blockEditing = useReviewEditing({ activeFileId: fileId, activeVersion: fileVersion, canEdit,
     enabled: editing, onSourceUpdated: model.applySourceUpdated });
-  const proposals = useReviewProposals({ file: activeFile, sourceVersion: fileVersion, local, complete,
+  const proposals = useReviewProposals({ file: activeFile, sourceVersion: fileVersion, local, complete: complete || prLoading,
     eventSignal: proposalSignal, onSourceUpdated: () => model.requestReconcile() });
-  const voice = useReviewVoice({ voiceNotesEnabled: snapshot.voiceNotesEnabled && !editing,
+  const order = useMemo(() => prSession ? reviewFileOrder(snapshot.files) : [], [prSession, snapshot.files]);
+  const prControls = useReviewPrControls({ session: prSession, activeFileId: fileId, treeOrder: order, complete,
+    onSelectFile: selectFile, onRefresh: model.requestReconcile });
+  const prPublication = useReviewPrPublication({ session: prSession, complete, onRefresh: model.requestReconcile });
+  const voice = useReviewVoice({ voiceNotesEnabled: snapshot.voiceNotesEnabled && !editing && !prLoading,
     sharedSession: snapshot.sharedSession, complete, fileId, fileKind: activeFile?.kind ?? 'markdown',
     sourceVersion: snapshot.sourceVersion, getHoveredAnchor: target => doc.current?.anchorAt(target) ?? null,
     async onRecorded(anchor, audioId, text) {
@@ -105,6 +117,11 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     model.start();
     return () => model.stop();
   }, [model]);
+  useEffect(() => {
+    // Import replaces the placeholder with rendered diffs that /api/state does not carry.
+    // A snapshot on reconnect detects it even if the event was missed.
+    if (seed.prSession?.phase === 'loading' && prSession && !prLoading) window.location.reload();
+  }, [seed.prSession?.phase, prSession, prLoading]);
   useLayoutEffect(() => {
     const preference = prefs.theme ?? 'system';
     const query = matchMedia('(prefers-color-scheme: dark)');
@@ -157,6 +174,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   function selectFile(id: string) {
     if (id === fileId) return;
     setFileId(id);
+    setInspect(model.getSnapshot().files.find(file => file.id === id)?.kind === 'html');
     setThreadId(undefined);
     setThreadFailure(undefined);
     window.scrollTo(0, 0);
@@ -172,7 +190,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     else if (composer?.anchor) doc.current?.jumpTo(composer.anchor.startIdx);
   }
   function openComposer(next: Composer) {
-    if (complete || sending) return;
+    if (complete || prLoading || sending) return;
     rememberFocus();
     draftAttempt.current++;
     setComposeFailure(undefined);
@@ -310,11 +328,22 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   }
 
   const activeHtml = rendered.get(fileId) ?? '';
-  const fileRows = snapshot.files.map(file => ({ ...file, openThreadCount: snapshot.threads.filter(thread => thread.fileId === file.id && !snapshot.resolutions[thread.id]).length }));
+  const fileRows = snapshot.files.map(file => ({ ...file, viewed: viewedForHead(prSession, file.id),
+    openThreadCount: snapshot.threads.filter(thread => thread.fileId === file.id && !snapshot.resolutions[thread.id]).length }));
   return <>
     <ReviewLayout ref={layout} files={fileRows} activeFileId={fileId} onSelectFile={selectFile}
       panel={panel} onPanelChange={setPanel} complete={complete} theme={prefs.theme ?? 'system'}
       finishing={finishing} verdictRequired={!!snapshot.verdictConfig}
+      finishText={prSession ? prLoading ? 'Importing PR…' : 'Finish review…' : undefined}
+      finishDisabled={prLoading} showVersion={local}
+      completionNotice={prPublished ? prSession.demo ? <><strong>Demo publication simulated locally.</strong> Nothing was sent to GitHub.</> : <>
+        <strong>GitHub review published.</strong>
+        {prSession.publicationResult?.review && <> <a href={prSession.publicationResult.review.url} target="_blank" rel="noopener noreferrer">View published review</a>.</>}
+        {prSession.publicationResult?.replies?.map((reply, index) => <span key={reply.operationId}>
+          {' '}<a href={reply.url} target="_blank" rel="noopener noreferrer">View published reply {index + 1}</a>.
+        </span>)}
+      </> : undefined}
+      headerExtra={isDemo ? <ReviewDemo scenarios={snapshot.demoScenarios} demoPr={prSession?.demo} /> : prControls.toolbar}
       filesCollapsed={prefs.filesCollapsed === true} onFilesCollapsedChange={filesCollapsed => changePrefs({ filesCollapsed })}
       threadPaneWidth={prefs.threadPaneWidth} onThreadPaneWidthChange={threadPaneWidth => changePrefs({ threadPaneWidth })}
       onThemeChange={theme => changePrefs({ theme })} onOpenSettings={() => { rememberFocus(); setSettings(true); }}
@@ -329,7 +358,9 @@ export function ReviewApp({ seed, files, initialPrefs }: {
       </Menu>}
       onFinish={() => {
         rememberFocus();
-        if (snapshot.verdictConfig) setVerdict(true); else void finishPlain();
+        if (prSession) prPublication.open();
+        else if (snapshot.verdictConfig) setVerdict(true);
+        else void finishPlain();
       }}
       documentTools={canEdit || proposals.toolbar || voice.control ? <>
         {canEdit && <Button type="button" size="sm" variant="outline" aria-pressed={editing}
@@ -337,10 +368,15 @@ export function ReviewApp({ seed, files, initialPrefs }: {
         {proposals.toolbar}
         {voice.control}
       </> : null}
-      documentBanner={proposals.ribbon}
+      documentBanner={<>
+        {isDemo && prControls.toolbar}
+        {prControls.error && <p className="review-mutation-error" role="alert">{prControls.error}</p>}
+        {proposals.ribbon}
+      </>}
       document={<>
         <div hidden={activeFile?.kind === 'html'}>
-          <ReviewDocument ref={doc} fileId={fileId} kind={activeFile?.kind ?? 'markdown'} html={activeFile?.kind === 'html' ? '' : activeHtml} complete={complete}
+          <ReviewDocument ref={doc} fileId={fileId} kind={activeFile?.kind ?? 'markdown'} html={activeFile?.kind === 'html' ? '' : activeHtml} complete={complete || prLoading}
+            diffFileAction={prControls.viewedControl}
             foldSections={prefs.foldSections !== false}
             editing={editing} onEditBlock={blockEditing.openBlock} onDocumentPrepared={blockEditing.sync}
             proposalPreview={proposals.documentPreview}
@@ -424,7 +460,8 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     <p role="status" aria-live="polite" className="review-announcement">{announcement}</p>
     <SettingsDialog open={settings} onClose={() => setSettings(false)} returnFocus={() => focusReturn.current} prefs={prefs}
       onChange={changePrefs} extraControls={proposals.settingsControl} />
-    {snapshot.verdictConfig && <VerdictDialog open={verdict && !complete} onClose={() => setVerdict(false)} returnFocus={() => focusReturn.current}
+    {prPublication.dialog}
+    {!prSession && snapshot.verdictConfig && <VerdictDialog open={verdict && !complete} onClose={() => setVerdict(false)} returnFocus={() => focusReturn.current}
       config={snapshot.verdictConfig} onSubmit={finish} />}
   </>;
 }

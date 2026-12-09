@@ -55,6 +55,8 @@
   order: 1;
   flex: none;
 }
+.review-document .review-diff-file-action { flex: none; }
+.review-document .review-diff-file-action:empty { display: none; }
 .review-document .review-diff-file-heading .review-add-anchor { opacity: 1; }
 .review-document .review-diff-comment-icon { width: 16px; height: 16px; margin: auto; }
 .review-document .review-diff-metadata:not(:has([data-anchor-thread])) { display: none; }

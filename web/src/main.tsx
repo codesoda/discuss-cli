@@ -18,7 +18,8 @@ async function boot() {
     const seed = page.__DISCUSS_INITIAL_STATE__ ?? await reviewJson<ReviewSnapshot>('/api/state');
     if (!Array.isArray(seed.files) || !Array.isArray(seed.threads)) throw new Error('Review state is invalid.');
     const rendered = page.__DISCUSS_RENDERED_FILES__;
-    if (!Array.isArray(rendered) || rendered.length !== seed.files.length) {
+    // PR import can finish between the server's state snapshot and HTML rendering.
+    if (!Array.isArray(rendered) || seed.files.some(file => !rendered.some(item => item.id === file.id))) {
       throw new Error('Rendered review files are missing.');
     }
     root.render(<ReviewApp seed={seed} files={rendered} initialPrefs={page.__DISCUSS_PREFS__} />);

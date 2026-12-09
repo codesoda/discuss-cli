@@ -189,6 +189,27 @@ test('prototype events preserve route-scoped detachment and newly added files ac
   model.stop();
 });
 
+test('unrevisioned PR events reconcile viewed state and complete publication without a final HTTP read', async () => {
+  setup();
+  const initial = { ...seed(), prSession: { phase: 'reviewing', viewedFiles: [] } };
+  const model = createReviewModel(initial);
+  model.start();
+  sockets[0].send('pr.file.viewed', { fileId: 'f-1' });
+  await tick();
+  assert.equal(requests[0].path, '/api/state');
+  complete(requests[0], { ...initial, prSession: { ...initial.prSession, viewedFiles: [{ fileId: 'f-1' }] } });
+  await tick();
+  assert.equal(model.getSnapshot().prSession.viewedFiles[0].fileId, 'f-1');
+  const result = { requestId: 'local-pr-result', status: 'succeeded', replies: [], completedOperations: ['review'], unknownOperations: [] };
+  sockets[0].send('pr.publication.succeeded', { result });
+  await tick();
+  assert.equal(requests.length, 1);
+  assert.equal(model.getSnapshot().prSession.phase, 'published');
+  assert.deepEqual(model.getSnapshot().prSession.publicationResult, result);
+  assert.equal(model.getSnapshot().reviewComplete, true);
+  model.stop();
+});
+
 test('dirty drafts survive stale snapshots and delayed echoes; failed latest write retains unsent text for retry', async () => {
   setup(); const model = createReviewModel(seed()); model.start();
   const target = { scope: 'newThread', fileId: 'f-1', anchorStart: 2, anchorEnd: 3 };

@@ -126,6 +126,27 @@ test('a copied binary serves bundled highlighting and Mermaid without external r
   });
 });
 
+test('the desktop version badge shows release notes and copies without running an update', async () => {
+  await withReview({ 'notes.md': '# Release fixture\n' }, [], async (browser, url) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const writes = [];
+    page.on('request', request => { if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname); });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copied = text; } } });
+    });
+    await page.route('**/api/version', route => route.fulfill({ json: { current: '1.0', latest: '2.0', updateAvailable: true,
+      releases: [{ version: '2.0', notes: 'Example notes <strong>remain text</strong>' }] } }));
+    await page.goto(url.href);
+    await page.getByText('v1.0 — update available (v2.0)', { exact: true }).click();
+    await page.getByRole('heading', { name: 'What’s new since v1.0' }).waitFor();
+    await page.getByText('Example notes <strong>remain text</strong>', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /Copy.*discuss update/ }).click();
+    await page.getByRole('button', { name: 'Copied ✓' }).waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), 'discuss update -y');
+    assert.deepEqual(writes, []);
+  });
+});
+
 test('a voice note uploads to the local review and keeps its transcript and playback reference', async () => {
   const transcript = 'Spoken feedback from the test transcription command';
   const command = [process.execPath, '-e', `process.stdout.write(${JSON.stringify(transcript)})`];
@@ -387,6 +408,7 @@ test('live preview keeps the proxy sandbox and posts an anchor scoped to its rou
       const frame = page.frameLocator('iframe.prototype-frame');
       assert.equal(await page.locator('iframe.prototype-frame').getAttribute('sandbox'),
         'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads');
+      await page.getByRole('button', { name: 'Interact', exact: true }).click();
       await frame.getByRole('link', { name: 'Open details' }).click();
       await page.getByText('/details?tab=live', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Inspect', exact: true }).click();
