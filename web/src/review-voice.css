@@ -1,0 +1,3 @@
+.review-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.review-voice-button { touch-action: none; user-select: none; min-height: 44px; }
+.review-voice-status { font-size: 12px; color: var(--review-muted); overflow-wrap: anywhere; }

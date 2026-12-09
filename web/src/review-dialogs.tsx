@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { VerdictConfig, VerdictSelection } from './review-model';
 import { Button } from './siteplane/components/button';
 import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from './siteplane/components/dialog';
@@ -12,6 +12,7 @@ export interface ReviewPreferences {
   cmdEnterToSend?: boolean;
   filesCollapsed?: boolean;
   foldSections?: boolean;
+  editMode?: boolean;
   threadPaneWidth?: number;
 }
 
@@ -21,9 +22,10 @@ interface DialogControl {
   returnFocus?: () => HTMLElement | null;
 }
 
-export function SettingsDialog({ open, onClose, returnFocus, prefs, onChange }: DialogControl & {
+export function SettingsDialog({ open, onClose, returnFocus, prefs, onChange, extraControls }: DialogControl & {
   prefs: ReviewPreferences;
   onChange(patch: Partial<ReviewPreferences>): void;
+  extraControls?: ReactNode;
 }) {
   return <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
     <DialogPopup size="sm" className="review-dialog" finalFocus={returnFocus} showCloseButton={false}>
@@ -44,6 +46,7 @@ export function SettingsDialog({ open, onClose, returnFocus, prefs, onChange }: 
           <input type="checkbox" checked={prefs.foldSections !== false}
             onChange={event => onChange({ foldSections: event.currentTarget.checked })} />
         </label>
+        {extraControls}
       </DialogPanel>
       <DialogFooter><DialogClose render={<Button type="button" />}>Close settings</DialogClose></DialogFooter>
     </DialogPopup>

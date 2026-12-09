@@ -1,0 +1,33 @@
+.review-proposal-area { min-width: 0; }
+.review-proposal-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.review-proposal-toolbar, .review-proposal-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.review-proposal-setting { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.review-proposal-help, .review-proposal-empty { color: var(--sp-rw-text-muted); font-size: 0.875rem; }
+.review-proposal-ribbon { padding: 12px; border: 1px solid var(--sp-rw-border-subtle); border-radius: 8px; background: var(--sp-rw-surface, transparent); }
+.review-proposal-lead { margin-bottom: 10px; }
+.review-document .review-proposal-old { text-decoration: line-through; text-decoration-color: var(--sp-rw-text-danger, #bb4545); opacity: .55; }
+.review-document .review-proposal-old.review-proposal-kept { text-decoration: none; opacity: 1; }
+.review-document .review-proposal-card {
+  list-style: none; margin: 6px 0 14px; padding: 8px 12px 10px;
+  border-inline-start: 3px solid var(--review-accent); border-radius: 4px;
+  background: var(--sp-rw-surface, var(--review-bg));
+}
+.review-document .review-proposal-card.review-proposal-skipped { border-inline-start-color: var(--sp-rw-border-subtle); }
+.review-document .review-proposal-card.review-proposal-skipped .review-proposal-new { opacity: .45; text-decoration: line-through; }
+.review-proposal-card-head { display: flex; align-items: center; gap: 8px; color: var(--sp-rw-text-muted); font: 600 12px/1.4 system-ui, sans-serif; }
+.review-proposal-card-head span { flex: 1; }
+.review-proposal-card-head button {
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--sp-rw-border-subtle);
+  border-radius: 5px; padding: 4px 10px; cursor: pointer;
+}
+.review-proposal-card-head button[aria-pressed='true'] { color: var(--review-bg); background: var(--review-accent); border-color: var(--review-accent); }
+.review-proposal-card-head button:focus-visible { outline: 2px solid var(--review-accent); outline-offset: 2px; }
+.review-proposal-card-head button:disabled { opacity: .5; cursor: default; }
+.review-proposal-new > :first-child { margin-top: 4px; }
+.review-proposal-new > :last-child { margin-bottom: 0; }
+.review-proposal-empty { font-style: italic; font-size: 13px; color: var(--sp-rw-text-muted); }
+.review-proposal-error { color: var(--sp-rw-text-danger, inherit); }
+.review-proposal-dialog textarea { display: block; width: 100%; margin-top: 8px; resize: vertical; }
+@media (max-width: 1023px), (pointer: coarse) {
+  .review-proposal-area button, .review-proposal-toolbar button, .review-proposal-setting button, .review-proposal-card-head button { min-height: 44px; }
+}

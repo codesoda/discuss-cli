@@ -90,16 +90,12 @@ fn render_root_page(
         )
     };
 
-    // Temporary rollout path. Keep other modes and the default URL on the
-    // established shell until their behavior has been ported and checked.
+    // Temporary rollout path. Keep PR sessions, demos, and the default URL
+    // on the established shell until the remaining migration is verified.
     let preview = preview_requested
         && !app_state.is_offline_demo()
         && snapshot.pr_session.is_none()
-        && !source.files.is_empty()
-        && source
-            .files
-            .iter()
-            .all(|file| file.kind == FileKind::Markdown);
+        && !source.files.is_empty();
     let render_shell = if preview {
         template::render_preview_page
     } else {
