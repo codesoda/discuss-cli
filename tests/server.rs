@@ -4061,6 +4061,7 @@ async fn get_api_file_download_serves_html_but_not_live_sites() {
         let _ = shutdown_rx.await;
     }));
     wait_for_server(addr).await;
+    assert!(!get_root(addr).await.contains("\"liveSession\""));
     let (headers, body) = split_download(get_path_bytes(addr, "/api/files/f-1/download").await);
     assert!(headers.contains("content-type: text/html; charset=utf-8"));
     assert!(headers.contains("filename=\"proto.html\""), "{headers}");
@@ -4082,6 +4083,8 @@ async fn get_api_file_download_serves_html_but_not_live_sites() {
         let _ = shutdown_rx.await;
     }));
     wait_for_server(addr).await;
+    // The page hides Download file from this flag, not from the pane markup.
+    assert!(get_root(addr).await.contains("\"liveSession\":true"));
     let live = get_path(addr, "/api/files/f-1/download").await;
     assert!(live.starts_with("HTTP/1.1 404"), "{live}");
     assert_eq!(response_json(&live)["error"]["code"], "not_downloadable");

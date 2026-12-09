@@ -47,6 +47,9 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
     if app_state.is_shared() {
         seed["sharedSession"] = serde_json::json!(true);
     }
+    if app_state.is_live() {
+        seed["liveSession"] = serde_json::json!(true);
+    }
     let initial_state_json = serde_json::to_string(&seed)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
     let source = app_state.current_source()?;

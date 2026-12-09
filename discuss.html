@@ -5243,11 +5243,10 @@
     postToPrototype('discuss:resolve-anchors', { anchors });
   }
 
-  // A live website pane has no file content, so it has nothing to download.
-  // The wrapper markup comes from render_file_html in src/server/pages.rs.
-  function isLiveFile(fileId = activeFileId) {
-    return isHtmlFile(fileId)
-      && (renderedFileHtml.get(String(fileId)) || '').startsWith('<div class="html-review live-review"');
+  // A live website session has no file content, so it has nothing to
+  // download. The server seeds this flag from AppState::is_live.
+  function isLiveSession() {
+    return window.__DISCUSS_INITIAL_STATE__?.liveSession === true;
   }
 
   // Points the Download file link at the file now shown. The server names the
@@ -5255,7 +5254,7 @@
   function syncDownloadLink() {
     const link = document.getElementById('download-file');
     if (!link) return;
-    link.hidden = !renderedFileHtml.has(activeFileId) || isLiveFile();
+    link.hidden = !renderedFileHtml.has(activeFileId) || isLiveSession();
     link.href = `/api/files/${encodeURIComponent(activeFileId)}/download`;
   }
 
