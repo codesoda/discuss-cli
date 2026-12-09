@@ -1,12 +1,13 @@
 use std::fs;
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use discuss::state::{File, FileId, FileKind, Source, State};
-use discuss::{AppState, BroadcastEvent, EventBus, EventEmitter, serve};
+use discuss::{AppState, BroadcastEvent, EventBus, EventEmitter, serve_listener};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{Duration, sleep};
 
@@ -57,11 +58,11 @@ impl Session {
         Self::launch(app, bus, stdout).await
     }
     async fn launch(app: AppState, bus: Arc<EventBus>, stdout: Arc<Mutex<Vec<u8>>>) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let addr: SocketAddr = listener.local_addr().unwrap();
-        drop(listener);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
         let (stop, done) = oneshot::channel();
-        let server = tokio::spawn(serve(addr, app, async move {
+        // Retain the bound port so a parallel fixture cannot answer these requests.
+        let server = tokio::spawn(serve_listener(listener, app, async move {
             let _ = done.await;
         }));
         let client = reqwest::Client::new();
@@ -778,10 +779,8 @@ async fn add_update_create_thread_publish_sse_in_commit_order() {
     let mut rx = s.bus.subscribe();
     let other = dir.path().join("other.html");
     fs::write(&other, "other").unwrap();
-    assert_eq!(
-        s.post("/api/files", json!({"path":other})).await.status(),
-        201
-    );
+    let added = s.post("/api/files", json!({"path":other})).await;
+    assert_eq!(added.status(), 201, "{}", added.text().await.unwrap());
     assert_eq!(
         s.post("/api/source", json!({"fileId":"f-2","html":"changed"}))
             .await
