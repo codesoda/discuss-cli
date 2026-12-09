@@ -436,6 +436,10 @@
   header .thread-summary-toggle .caret { font-size: 9px; }
   .pane-tools { position: sticky; top: 0; z-index: 70; display: flex; justify-content: flex-end; gap: 6px; min-height: 38px; padding: 5px 12px; box-sizing: border-box; background: var(--card); border-bottom: 1px solid var(--line); }
   .pane-tools > button[hidden] { display: none !important; }
+  #download-file { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 4px; box-sizing: border-box; border-radius: 5px; color: var(--muted); opacity: .65; }
+  #download-file:hover, #download-file:focus-visible { opacity: 1; color: var(--ink); background: var(--accent-hover); }
+  #download-file svg { width: 16px; height: 16px; }
+  #download-file[hidden], body.review-complete #download-file { display: none; }
   .pane-menu { position: relative; }
   .pane-menu > button, .pane-menu-list button { font: inherit; font-size: 12px; color: var(--ink-soft); background: transparent; border: 0; border-radius: 5px; cursor: pointer; padding: 4px 8px; }
   #mode-menu-toggle { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 4px; color: var(--muted); opacity: .65; }
@@ -2560,6 +2564,7 @@
     <div class="pane-left" id="pane-left">
       <div class="pane-tools" id="pane-tools">
         <button id="edit-mode-toggle" type="button" aria-pressed="false" hidden>Edit</button><button id="inspect-toggle" type="button" aria-pressed="false" hidden>Interact</button>
+        <a id="download-file" href="#" download title="Download file" aria-label="Download file" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></a>
         <div class="pane-menu" id="mode-menu"><button type="button" id="mode-menu-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu-list"></button><div class="pane-menu-list" id="mode-menu-list" role="menu" hidden></div></div>
         <span id="rewrite-wrap"><button class="toggle" id="rewrite-toggle" type="button" title="Request a rewrite" aria-haspopup="dialog" aria-expanded="false" hidden>Request rewrite…</button><div id="rewrite-popover" role="dialog" aria-label="Request a rewrite" hidden><textarea id="rewrite-instruction" placeholder="Describe the rewrite (optional)"></textarea><div class="rw-foot"><button type="button" id="rewrite-cancel">Cancel</button><button type="button" class="primary" id="rewrite-send">Request rewrite</button></div></div></span>
       </div>
@@ -5238,7 +5243,23 @@
     postToPrototype('discuss:resolve-anchors', { anchors });
   }
 
+  // A live website session has no file content, so it has nothing to
+  // download. The server seeds this flag from AppState::is_live.
+  function isLiveSession() {
+    return window.__DISCUSS_INITIAL_STATE__?.liveSession === true;
+  }
+
+  // Points the Download file link at the file now shown. The server names the
+  // download, so the link's own download attribute stays empty.
+  function syncDownloadLink() {
+    const link = document.getElementById('download-file');
+    if (!link) return;
+    link.hidden = !renderedFileHtml.has(activeFileId) || isLiveSession();
+    link.href = `/api/files/${encodeURIComponent(activeFileId)}/download`;
+  }
+
   function activateFileUi() {
+    syncDownloadLink();
     document.body.classList.toggle('html-file', isHtmlFile());
     document.body.classList.toggle('diff-file', fileKind() === 'diff');
     if (!isHtmlFile()) setInspectMode(false);

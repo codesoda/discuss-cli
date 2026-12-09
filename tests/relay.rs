@@ -864,6 +864,36 @@ async fn raw_html_in_markdown_is_not_rendered_for_a_remote_browser() {
     );
 }
 
+#[tokio::test]
+async fn a_remote_browser_can_download_the_file_with_its_name() {
+    let markdown = "# Plan\n\n<!-- note for the author -->\nBody text.\n";
+    let mut shared = start_shared(markdown).await;
+
+    let download = shared.publisher.get("/api/files/f-1/download").await;
+    assert_eq!(download.status, 200);
+    assert_eq!(
+        download.text(),
+        markdown,
+        "the download is the exact source"
+    );
+    let header = |wanted: &str| {
+        download
+            .headers
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(
+        header("content-disposition").as_deref(),
+        Some("attachment; filename=\"stdin.md\"; filename*=UTF-8''stdin.md"),
+        "the bridge keeps the download name"
+    );
+    assert_eq!(
+        header("content-type").as_deref(),
+        Some("text/markdown; charset=utf-8")
+    );
+}
+
 /// Runs the real binary against the fake relay and checks what it announces.
 #[tokio::test]
 async fn the_cli_announces_the_public_url_and_serves_through_the_relay() {

@@ -3895,6 +3895,207 @@ async fn get_api_file_raw_returns_structured_404_for_non_images() {
         .expect("server shutdown should succeed");
 }
 
+/// Splits a raw HTTP response into lowercased headers and the body bytes.
+fn split_download(response: Vec<u8>) -> (String, Vec<u8>) {
+    let separator = http_body_offset(&response);
+    (
+        String::from_utf8_lossy(&response[..separator]).to_ascii_lowercase(),
+        response[separator + 4..].to_vec(),
+    )
+}
+
+#[tokio::test]
+async fn get_api_file_download_serves_current_text_under_the_file_name() {
+    use discuss::state::{File, FileId, FileKind, Source};
+
+    let addr = free_loopback_addr();
+    let mut source = multi_file_source();
+    source.files[0].content =
+        "# Alpha\n\n<!-- kept -->\n[unused]: https://example.com\n".to_string();
+    source.files.push(File {
+        id: FileId("f-4".to_string()),
+        path: "patches/fix.PATCH".to_string(),
+        kind: FileKind::Diff,
+        content: "--- a/x\n+++ b/x\n".to_string(),
+    });
+    source.files.push(File {
+        id: FileId("f-5".to_string()),
+        path: "<stdin>".to_string(),
+        kind: FileKind::Markdown,
+        content: "piped\n".to_string(),
+    });
+    source.files.push(File {
+        id: FileId("f-6".to_string()),
+        path: "/tmp/docs/résumé \"v2\".md".to_string(),
+        kind: FileKind::Markdown,
+        content: "accents\n".to_string(),
+    });
+    let source: Source = source;
+    let app_state = AppState::for_process().with_source(source);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+
+    let response = get_path_bytes(addr, "/api/files/f-1/download").await;
+    let (headers, body) = split_download(response);
+    assert!(headers.starts_with("http/1.1 200"), "{headers}");
+    assert!(headers.contains("content-type: text/markdown; charset=utf-8"));
+    assert!(headers.contains(
+        "content-disposition: attachment; filename=\"alpha.md\"; filename*=utf-8''alpha.md"
+    ));
+    assert!(headers.contains("cache-control: no-store"));
+    assert!(headers.contains("content-security-policy: sandbox"));
+    assert!(headers.contains("x-content-type-options: nosniff"));
+    assert_eq!(
+        body, b"# Alpha\n\n<!-- kept -->\n[unused]: https://example.com\n",
+        "the source is downloaded as is, not the rendered page"
+    );
+
+    // A diff pane is named after the file it changes, so it gets `.diff`.
+    let (headers, body) = split_download(get_path_bytes(addr, "/api/files/f-3/download").await);
+    assert!(headers.contains("content-type: text/x-diff; charset=utf-8"));
+    assert!(headers.contains("filename=\"code.rs.diff\""), "{headers}");
+    assert!(body.starts_with(b"diff --git a/code.rs b/code.rs"));
+
+    let (headers, _) = split_download(get_path_bytes(addr, "/api/files/f-4/download").await);
+    assert!(headers.contains("filename=\"fix.patch\""), "{headers}");
+
+    let (headers, body) = split_download(get_path_bytes(addr, "/api/files/f-5/download").await);
+    assert!(headers.contains("filename=\"stdin.md\""), "{headers}");
+    assert_eq!(body, b"piped\n");
+
+    // Every header byte stays ASCII so the relay bridge keeps the header.
+    let response = get_path_bytes(addr, "/api/files/f-6/download").await;
+    let separator = http_body_offset(&response);
+    assert!(response[..separator].is_ascii(), "headers must be ASCII");
+    let (headers, _) = split_download(response);
+    assert!(
+        headers.contains(
+            "content-disposition: attachment; filename=\"r_sum_ _v2_.md\"; filename*=utf-8''r%c3%a9sum%c3%a9%20%22v2%22.md"
+        ),
+        "{headers}"
+    );
+
+    let missing = get_path(addr, "/api/files/missing/download").await;
+    assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+    assert_eq!(response_json(&missing)["error"]["code"], "unknown_file");
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+}
+
+#[tokio::test]
+async fn get_api_file_download_follows_source_updates() {
+    let addr = free_loopback_addr();
+    let app_state = AppState::for_process().with_markdown_source("# Old\n");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+
+    let body = json!({ "markdown": "# New\n\nUpdated by the agent.\n", "threadAnchors": [] });
+    let response = post_json_path(addr, "/api/source", &body.to_string()).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    let (_, body) = split_download(get_path_bytes(addr, "/api/files/f-1/download").await);
+    assert_eq!(body, b"# New\n\nUpdated by the agent.\n");
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+}
+
+#[tokio::test]
+async fn get_api_file_download_serves_image_bytes() {
+    use discuss::state::FileId;
+
+    let addr = free_loopback_addr();
+    let fixture = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0xff];
+    let mut file_bytes = HashMap::new();
+    file_bytes.insert(FileId("f-1".to_string()), (fixture.clone(), "image/png"));
+    let app_state = AppState::for_process()
+        .with_source(image_source())
+        .with_file_bytes(file_bytes);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+
+    let response = get_path_bytes(addr, "/api/files/f-1/download").await;
+    let (headers, body) = split_download(response);
+    assert!(headers.starts_with("http/1.1 200"), "{headers}");
+    assert!(headers.contains("content-type: image/png"));
+    assert!(headers.contains("filename=\"mockup.png\""), "{headers}");
+    assert_eq!(body, fixture.as_slice());
+
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+}
+
+#[tokio::test]
+async fn get_api_file_download_serves_html_but_not_live_sites() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let html_path = temp_dir.path().join("proto.html");
+    fs::write(&html_path, "<p>disk</p>").expect("write fixture");
+
+    let addr = free_loopback_addr();
+    let app_state =
+        AppState::for_process().with_source(html_source(&html_path, "<p>shown</p>", false));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+    assert!(!get_root(addr).await.contains("\"liveSession\""));
+    let (headers, body) = split_download(get_path_bytes(addr, "/api/files/f-1/download").await);
+    assert!(headers.contains("content-type: text/html; charset=utf-8"));
+    assert!(headers.contains("filename=\"proto.html\""), "{headers}");
+    assert!(headers.contains("content-security-policy: sandbox"));
+    assert_eq!(body, b"<p>shown</p>");
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+
+    let addr = free_loopback_addr();
+    let app_state = AppState::for_process()
+        .with_source(html_source(&html_path, "", false))
+        .with_live_frame_url("http://127.0.0.1:49153/start");
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server = tokio::spawn(serve(addr, app_state, async move {
+        let _ = shutdown_rx.await;
+    }));
+    wait_for_server(addr).await;
+    // The page hides Download file from this flag, not from the pane markup.
+    assert!(get_root(addr).await.contains("\"liveSession\":true"));
+    let live = get_path(addr, "/api/files/f-1/download").await;
+    assert!(live.starts_with("HTTP/1.1 404"), "{live}");
+    assert_eq!(response_json(&live)["error"]["code"], "not_downloadable");
+    shutdown_tx.send(()).expect("send shutdown signal");
+    timeout(Duration::from_secs(1), server)
+        .await
+        .expect("server exits within timeout")
+        .expect("server task should not panic")
+        .expect("server shutdown should succeed");
+}
+
 #[tokio::test]
 async fn post_api_threads_assigns_image_pins_and_emits_coordinates() {
     let addr = free_loopback_addr();

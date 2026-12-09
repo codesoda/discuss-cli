@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `discuss help` groups common tasks, including ways to share and manage settings.
+- **Download file** in the review toolbar saves the file you are reading, with its current content and its own name. It follows the file you switch to, and it works in a shared review. A diff pane downloads as `<name>.diff`, and piped input as `stdin.md`.
 - `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
 
 ### Fixed
