@@ -157,6 +157,28 @@ flowchart LR
     const offOrigin = [];
     const scripts = [];
     const errors = [];
+    const fallbacks = [];
+    // Mermaid's default log level hides warnings. Expose them in the test so a
+    // valid SVG from Dagre cannot pass as a successful ELK render.
+    await page.addInitScript(() => {
+      let renderer;
+      Object.defineProperty(window, 'mermaid', {
+        configurable: true,
+        get: () => renderer,
+        set(value) {
+          const initialize = value.initialize;
+          value.initialize = options => {
+            window.__mermaidWarningLevelSet = true;
+            return initialize({ ...options, logLevel: 'warn' });
+          };
+          renderer = value;
+        },
+      });
+    });
+    page.on('console', message => {
+      const text = message.text();
+      if (/layout algorithm .* is not registered|falling back to dagre/i.test(text)) fallbacks.push(text);
+    });
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
       const request = route.request();
@@ -172,7 +194,11 @@ flowchart LR
     const diagrams = page.locator('#doc-content pre[data-mermaid="rendered"] > svg');
     await diagrams.filter({ hasText: 'Database' }).waitFor();
     await diagrams.filter({ hasText: 'Review plan' }).waitFor();
-    await diagrams.filter({ hasText: 'ELK finish' }).waitFor();
+    const elk = diagrams.filter({ hasText: 'ELK finish' });
+    await elk.waitFor();
+    assert.equal(await page.evaluate(() => window.__mermaidWarningLevelSet), true);
+    assert.equal(await elk.getAttribute('data-layout-fallback'), null);
+    assert.deepEqual(fallbacks, [], 'Mermaid must use the requested layout rather than fall back');
     assert.equal(await diagrams.count(), 3);
     assert.deepEqual(scripts, ['/assets/mermaid.min.js']);
     assert.deepEqual(offOrigin, []);
