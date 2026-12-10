@@ -117,8 +117,8 @@ if (injectedScript !== '/assets/discuss-inspect.js?v=6') {
   throw new Error(`Inspector URL is not cache-busted: ${injectedScript}`);
 }
 
-const inspectButton = await center('#inspect-toggle');
-await waitFor(`document.body.classList.contains('inspecting')`, 'automatic Inspect mode');
+const inspectButton = '.review-prototype-actions button[aria-pressed="false"]';
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'automatic Inspect mode');
 const inspectCursor = await waitFor(
   `document.querySelector('.prototype-frame').contentDocument.documentElement.style.cursor === 'crosshair' && 'crosshair'`,
   'inspector crosshair cursor',
@@ -138,7 +138,7 @@ const screenshot = await send('Page.captureScreenshot', { format: 'png' });
 fs.writeFileSync(screenshotPath, Buffer.from(screenshot.data, 'base64'));
 await click(headingPoint);
 const headingAnchor = await waitFor(
-  `document.querySelector('.html-thread-editor .anchor-ref')?.textContent`,
+  `document.querySelector('.review-compose-anchor')?.textContent`,
   'heading element editor',
 );
 if (!headingAnchor.includes('h1') || !headingAnchor.includes('Ship reliable software')) {
@@ -154,7 +154,7 @@ await fetch(`${discussUrl}/api/anchors/resolve`, {
 });
 await new Promise(resolve => setTimeout(resolve, 300));
 const editorSurvivedResolverEcho = await evaluate(`(() => {
-  const editor = document.querySelector('.html-thread-editor');
+  const editor = document.querySelector('.review-compose-form');
   if (!editor) return false;
   const rect = editor.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
@@ -162,9 +162,9 @@ const editorSurvivedResolverEcho = await evaluate(`(() => {
 if (!editorSurvivedResolverEcho) {
   throw new Error('Element comment editor was removed by an anchors.resolved SSE echo');
 }
-await click(await center('.html-thread-editor .cancel'));
-await waitFor(`!document.querySelector('.html-thread-editor')`, 'heading editor close');
-await waitFor(`document.body.classList.contains('inspecting')`, 'commenting mode persists after cancel');
+await click(await center('.review-composer button[type="button"]'));
+await waitFor(`!document.querySelector('.review-compose-form')`, 'heading editor close');
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'commenting mode persists after cancel');
 
 // Scroll through the actual iframe viewport, then select a lower CTA with real pointer input.
 const frameCenter = await center('.prototype-frame');
@@ -173,13 +173,13 @@ await send('Input.dispatchMouseEvent', {
   type: 'mouseWheel', ...frameCenter, deltaX: 0, deltaY: 620,
 });
 await new Promise(resolve => setTimeout(resolve, 250));
-await waitFor(`document.body.classList.contains('inspecting')`, 'commenting mode persists after iframe scroll');
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'commenting mode persists after iframe scroll');
 const ctaPoint = await framePoint('[data-test="buy-team"]');
 if (ctaPoint.y < 54 || ctaPoint.y > 760) throw new Error(`CTA did not scroll into view: ${JSON.stringify(ctaPoint)}`);
 await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...ctaPoint });
 await click(ctaPoint);
 const ctaAnchor = await waitFor(
-  `document.querySelector('.html-thread-editor .anchor-ref')?.textContent`,
+  `document.querySelector('.review-compose-anchor')?.textContent`,
   'CTA element editor',
 );
 if (!ctaAnchor.includes('button') || !ctaAnchor.includes('Start trial')) {
@@ -187,8 +187,8 @@ if (!ctaAnchor.includes('button') || !ctaAnchor.includes('Start trial')) {
 }
 
 await evaluate(`(() => {
-  const textarea = document.querySelector('.html-thread-editor textarea');
-  textarea.value = 'Browser smoke test';
+  const textarea = document.querySelector('#review-compose-text');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(textarea, 'Browser smoke test');
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 })()`);
@@ -201,18 +201,22 @@ await evaluate(`(() => {
     return original(...args);
   };
 })()`);
-await click(await center('.html-thread-editor .save'));
+await click(await center('.review-composer button[type="submit"]'));
 await waitFor(`!!window.releaseThreadSave`, 'delayed thread request');
 await click(await framePoint('[data-test="buy-team"]'));
-await waitFor(`!!document.querySelector('.html-thread-editor')`, 'second editor during pending save');
-await evaluate(`document.querySelector('.html-thread-editor textarea').value = 'Keep this next comment'`);
+await waitFor(`!!document.querySelector('.review-compose-form')`, 'second editor during pending save');
+await evaluate(`(() => { const input = document.querySelector('#review-compose-text'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Keep this next comment'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 await evaluate(`window.releaseThreadSave()`);
 await waitFor(
-  `document.querySelector('.element-thread[data-thread-id="u-1"]')`,
+  `!!document.querySelector('.review-thread[data-reviewer-thread]')`,
   'saved element thread',
 );
-await waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Keep this next comment'`, 'next editor survives previous save');
-await click(await center('.html-thread-editor .cancel'));
+await waitFor(`document.querySelector('#review-compose-text')?.value === 'Keep this next comment'`, 'next editor survives previous save');
+await new Promise(resolve => setTimeout(resolve, 350));
+if (!(await evaluate(`document.querySelector('#review-compose-text')?.value === 'Keep this next comment'`))) {
+  throw new Error('Next element draft disappeared when the previous save completed');
+}
+await click(await center('.review-composer button[type="button"]'));
 let apiState;
 for (let attempt = 0; attempt < 50; attempt++) {
   apiState = await (await fetch(`${discussUrl}/api/state`)).json();
@@ -223,30 +227,30 @@ const saved = apiState.threads?.[0];
 if (!saved || saved.elementAnchor?.selector !== '#pricing [data-test="buy-team"]') {
   throw new Error(`Server did not persist the expected anchor: ${JSON.stringify(saved)}`);
 }
-await waitFor(`document.body.classList.contains('inspecting')`, 'commenting mode persists after save');
-await waitFor(`document.querySelector('#inspect-toggle').getAttribute('aria-pressed') === 'false' && getComputedStyle(document.querySelector('#inspect-banner')).display === 'none'`, 'default commenting toggle and banner');
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'commenting mode persists after save');
 await click(await framePoint('[data-test="buy-team"]'));
-await waitFor(`!!document.querySelector('.html-thread-editor')`, 'next comment opens without rearming');
-await click(await center('.html-thread-editor .cancel'));
+await waitFor(`!!document.querySelector('.review-compose-form')`, 'next comment opens without rearming');
+await click(await center('.review-composer button[type="button"]'));
 
 // The Interact toggle is the special mode: it hands clicks to the prototype
 // and restores its cursor, and a second press returns to commenting.
-await click(inspectButton);
-await waitFor(`!document.body.classList.contains('inspecting')`, 'Interact mode on toggle press');
-await waitFor(`document.querySelector('#inspect-toggle').getAttribute('aria-pressed') === 'true' && getComputedStyle(document.querySelector('#inspect-banner')).display !== 'none'`, 'Interact toggle and banner');
+await click(await center(inspectButton));
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Interact'`, 'Interact mode on toggle press');
 await waitFor(
   `document.querySelector('.prototype-frame').contentDocument.documentElement.style.cursor !== 'crosshair'`,
   'inspector crosshair cursor released in Interact mode',
 );
-await click(inspectButton);
-await waitFor(`document.body.classList.contains('inspecting')`, 'commenting mode after leaving Interact');
+await click(await center('.review-prototype-actions button[aria-pressed="false"]'));
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'commenting mode after leaving Interact');
 
 // Close the card, then use the in-frame marker's real hit target to reopen it.
-await click(await center('.element-thread .thread-close'));
-await waitFor(`!document.querySelector('.element-thread').classList.contains('open')`, 'thread close');
+const headingBeforeClose = await evaluate(`Array.from(document.querySelectorAll('.review-thread-heading'), el => ({ expanded: el.getAttribute('aria-expanded'), text: el.textContent }))`);
+if (!headingBeforeClose.length) throw new Error('Saved thread heading missing before marker reopen');
+if (headingBeforeClose[0].expanded === 'true') await click(await center('.review-thread-heading[aria-expanded="true"]'));
+await waitFor(`document.querySelector('.review-thread-heading')?.getAttribute('aria-expanded') === 'false'`, 'thread close');
 await new Promise(resolve => setTimeout(resolve, 200));
 await click(await framePoint('[data-test="buy-team"]', 'marker'));
-await waitFor(`document.querySelector('.element-thread').classList.contains('open')`, 'in-frame marker click');
+await waitFor(`document.querySelector('.review-thread-heading')?.getAttribute('aria-expanded') === 'true'`, 'in-frame marker click');
 await waitFor(
   `document.querySelector('.prototype-frame').contentDocument.querySelector('[data-discuss-inspector]')?.getAttribute('data-discuss-focused-thread') === 'u-1'`,
   'persistent element focus for open thread',
@@ -280,11 +284,15 @@ for (let attempt = 0; attempt < 50; attempt++) {
 if (apiState.threads?.[0]?.orphaned !== true) {
   throw new Error('Removed element was not reported as detached');
 }
+// At this width, Threads is a modal. Dismiss it before using the header.
+const closeThreads = `button[aria-label="Close Threads"]`;
+await click(await center(closeThreads));
+await waitFor(`!document.querySelector(${JSON.stringify(closeThreads)})?.getClientRects().length`, 'Threads drawer dismissal');
 await click(await center('#finish-review'));
-await waitFor(`document.body.classList.contains('review-complete')`, 'review completion');
+await waitFor(`!!document.querySelector('#done-banner')`, 'review completion');
 await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'i', code: 'KeyI' });
 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'i', code: 'KeyI' });
-await waitFor(`!document.body.classList.contains('inspecting') && document.querySelector('#inspect-toggle').disabled && document.querySelector('#inspect-toggle').getAttribute('aria-pressed') === 'false'`, 'completed review cannot rearm and has no pressed mode');
+await waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]') === null && [...document.querySelectorAll('.review-prototype-actions button')].every(button => button.disabled)`, 'completed review cannot rearm and has no pressed mode');
 if (runtimeErrors.length) throw new Error(`Browser runtime errors: ${runtimeErrors.join('; ')}`);
 
 console.log(JSON.stringify({

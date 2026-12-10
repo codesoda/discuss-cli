@@ -4,6 +4,7 @@ import { createDraftQueue, draftKey, type DraftTarget } from './review-drafts.ts
 import { createSessionSync } from './session-sync.ts';
 import type { PrPublicationResult, PrSession } from './review-pr-state.ts';
 import type { DemoScenarioLink } from './review-demo';
+import type { AgentStatus } from './review-activity';
 
 export interface ReviewFile { id: string; path: string; kind: 'markdown' | 'diff' | 'image' | 'html' }
 export interface ReviewThread {
@@ -31,6 +32,7 @@ export interface ReviewSnapshot {
   prSession?: PrSession | null;
   demoScenarios?: DemoScenarioLink[] | null;
   sharedSession?: boolean;
+  liveSession?: boolean;
   voiceNotesEnabled?: boolean;
   reviewComplete?: boolean;
   [key: string]: unknown;
@@ -59,8 +61,11 @@ export interface ReviewActivity { threadId: string; status: 'thinking' | 'replyi
 export interface ReviewModelHooks {
   onSourceUpdated?(source: SourceUpdated): void;
   onConnected?(): void;
+  onSnapshotAdopted?(): void;
   onProposalsChanged?(): void;
-  onActivity?(activity: ReviewActivity): void;
+  onSourceSaveFailed?(reason: string, message: string): void;
+  onActivity?(activity: ReviewActivity, current: ReviewSnapshot): void;
+  onAgentStatus?(statuses: AgentStatus[]): void;
   onNewActivity?(kind: 'thread.created' | 'reply.added' | 'take.added', payload: ReviewThread | ReviewReply | ReviewTake): void;
   onSessionEnded?(): void;
 }
@@ -167,9 +172,17 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     // In-flight or failed drafts remain overlays, even while other remote
     // changes are applied from a fresh snapshot.
     // Seed-only capabilities are not part of GET /api/state.
-    server = { ...incoming, sharedSession: server.sharedSession, voiceNotesEnabled: server.voiceNotesEnabled,
+    const previousTakes = server.takes;
+    server = { ...incoming, sharedSession: server.sharedSession, liveSession: server.liveSession, voiceNotesEnabled: server.voiceNotesEnabled,
       reviewComplete: ended };
     publish();
+    hooks.onSnapshotAdopted?.();
+    for (const id of Object.keys(incoming.resolutions)) clearThreadActivity(id);
+    // A take received only in the snapshot (for example, during a reconnect)
+    // must notify the reviewer just like an incremental socket event.
+    for (const [id, takes] of Object.entries(incoming.takes)) {
+      for (const take of takes) if (!previousTakes[id]?.some(previous => previous.id === take.id)) hooks.onNewActivity?.('take.added', take);
+    }
   }
   function resolutionsWith(state: ReviewSnapshot, id: string, value: ReviewResolution | null) {
     const resolutions = { ...state.resolutions };
@@ -181,7 +194,11 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     const list = map[key] || [];
     return { ...map, [key]: list.some(value => value.id === item.id) ? list : [...list, item] };
   }
+  function clearThreadActivity(threadId: string) {
+    hooks.onActivity?.({ threadId, status: 'idle', expiresAt: null }, snapshot);
+  }
   function removeThread(id: string) {
+    clearThreadActivity(id);
     deletedThreads.add(id);
     pendingResolutions.delete(id);
     const followup = { ...server.drafts.followup };
@@ -225,6 +242,10 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
       if (isSourceUpdate(payload)) applySourceUpdated(payload);
       return;
     }
+    if (kind === 'source.save_failed') {
+      if (typeof payload.reason === 'string' && typeof payload.message === 'string') hooks.onSourceSaveFailed?.(payload.reason, payload.message);
+      return;
+    }
     if (kind.startsWith('pr.') && server.prSession) {
       if (kind === 'pr.publication.succeeded' && isSuccessfulPublication(payload.result)) {
         // The listener shuts down after publication. Don't depend on one last HTTP read.
@@ -258,7 +279,11 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
       return;
     }
     if (kind === 'thread.activity') {
-      if (isActivity(payload)) hooks.onActivity?.(payload);
+      if (isActivity(payload)) hooks.onActivity?.(payload, snapshot);
+      return;
+    }
+    if (kind === 'agent.status') {
+      if (Array.isArray(payload.statuses)) hooks.onAgentStatus?.(payload.statuses);
       return;
     }
     if (typeof payload.reviewRevision === 'number') server = { ...server, reviewRevision: payload.reviewRevision };
@@ -276,6 +301,7 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
     } else if (kind === 'thread.resolved' && typeof id === 'string' && payload.resolution) {
       pendingResolutions.delete(id);
       update({ resolutions: resolutionsWith(server, id, payload.resolution as ReviewResolution) });
+      clearThreadActivity(id);
     } else if (kind === 'thread.unresolved' && typeof id === 'string') {
       pendingResolutions.delete(id);
       update({ resolutions: resolutionsWith(server, id, null) });
@@ -376,6 +402,7 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
       request, result => {
         if (current()) {
           update({ resolutions: resolutionsWith(server, threadId, result) });
+          if (result) clearThreadActivity(threadId);
           return;
         }
         // A response without a revision cannot overwrite authoritative socket

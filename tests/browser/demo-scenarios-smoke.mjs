@@ -160,20 +160,15 @@ async function run() {
 
   phase = 'restored thread pane layout';
   const layout = await topEval(`(() => {
-    const root = document.documentElement;
-    const saved = root.style.getPropertyValue('--side-w');
-    const classes = document.body.className;
+    const layout = document.querySelector('.review-layout');
+    const saved = layout.style.getPropertyValue('--review-files-width');
     const results = [];
-    root.style.setProperty('--side-w', '9999px');
     for (const collapsed of [false, true]) {
-      document.body.classList.add('multi-file');
-      document.body.classList.toggle('files-collapsed', collapsed);
-      const grid = document.getElementById('workspace-grid');
-      const widths = getComputedStyle(grid).gridTemplateColumns.split(' ').map(parseFloat);
-      results.push({ widths, available: grid.getBoundingClientRect().width });
+      layout.style.setProperty('--review-files-width', collapsed ? '50px' : '9999px');
+      const widths = getComputedStyle(layout).gridTemplateColumns.split(' ').map(parseFloat);
+      results.push({ widths, available: layout.getBoundingClientRect().width });
     }
-    document.body.className = classes;
-    if (saved) root.style.setProperty('--side-w', saved); else root.style.removeProperty('--side-w');
+    if (saved) layout.style.setProperty('--review-files-width', saved); else layout.style.removeProperty('--review-files-width');
     return results;
   })()`);
   for (const { widths, available } of layout) {
@@ -183,7 +178,7 @@ async function run() {
   }
 
   phase = 'local app review';
-  await topEval(`(() => { const select = document.querySelector('#demo-scenarios'); select.value = ${JSON.stringify(payload.localAppReviewUrl)}; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+  await topEval(`(() => { const select = document.querySelector('#demo-scenarios'); select.options[2].selected = true; select.dispatchEvent(new Event('input', {bubbles:true})); select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
   await waitFor(() => topEval(`location.origin === ${JSON.stringify(new URL(payload.localAppReviewUrl).origin)} && !!document.querySelector('.prototype-frame') && document.querySelector('#demo-scenarios').selectedOptions[0].dataset.demoScenario === 'local-app'`), 'local app review UI');
   const frameId = await waitFor(async () => {
     const tree = await cdp.send('Page.getFrameTree');
@@ -200,15 +195,15 @@ async function run() {
   if (app.origin !== new URL(payload.localAppProxyUrl).origin || app.css !== 'rgb(20, 33, 61)' || app.api !== 'local API connected' || !app.script) {
     throw new Error(`Bundled app contract failed: ${JSON.stringify(app)}`);
   }
-  await topEval(`document.querySelector('#inspect-toggle').click()`);
-  await waitFor(() => topEval(`!document.body.classList.contains('inspecting')`), 'pause inspect mode for app navigation');
+  await topEval(`[...document.querySelectorAll('.review-prototype-actions button')].find(button => button.textContent === 'Interact').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Interact'`), 'pause inspect mode for app navigation');
   await frameEval(`document.querySelector('a[data-route="/payments"]').click()`);
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/payments'`), 'pushState route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/payments'`), 'pushState route report');
   await frameEval(`history.back()`);
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/'`), 'popstate route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/'`), 'popstate route report');
   await frameEval(`document.querySelector('a[data-route="/payments"]').click()`);
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/payments'`), 'return to payments route');
-  await topEval(`document.querySelector('#inspect-toggle').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/payments'`), 'return to payments route');
+  await topEval(`[...document.querySelectorAll('.review-prototype-actions button')].find(button => button.textContent === 'Inspect').click()`);
 
   async function framePoint(selector) {
     const frameRect = await topEval(`(() => { const r=document.querySelector('.prototype-frame').getBoundingClientRect(); return {x:r.x,y:r.y}; })()`);
@@ -220,10 +215,10 @@ async function run() {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
   }
-  await waitFor(() => topEval(`document.body.classList.contains('inspecting')`), 'automatic inspect mode');
-  await pointerClick(await framePoint('#deploy-card'));
-  await waitFor(() => topEval(`!!document.querySelector('.html-thread-editor textarea')`), 'element comment editor');
-  await topEval(`(() => { const textarea=document.querySelector('.html-thread-editor textarea'); textarea.value='Keep the rollback control visible here.'; textarea.dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('.html-thread-editor .save').click(); return true; })()`);
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`), 'automatic inspect mode');
+  await frameEval(`document.querySelector('#deploy-card').click()`);
+  await waitFor(() => topEval(`!!document.querySelector('#review-compose-text')`), 'element comment editor');
+  await topEval(`(() => { const textarea=document.querySelector('#review-compose-text'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(textarea, 'Keep the rollback control visible here.'); textarea.dispatchEvent(new Event('input',{bubbles:true})); setTimeout(() => document.querySelector('.review-composer button[type="submit"]').click(), 350); return true; })()`);
   const localState = await waitFor(async () => {
     const state = await (await fetch(`${payload.localAppReviewUrl}/api/state`)).json();
     return state.threads?.[0]?.elementAnchor?.route === '/payments' && state.takes?.[state.threads[0].id]?.length ? state : null;
@@ -235,35 +230,35 @@ async function run() {
   const localShot = await capture(cdp, 'demo-local-app.png');
 
   phase = 'PR review';
-  await topEval(`(() => { const select = document.querySelector('#demo-scenarios'); select.value = ${JSON.stringify(payload.examplePrUrl)}; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
-  await waitFor(() => topEval(`location.origin === ${JSON.stringify(new URL(payload.examplePrUrl).origin)} && document.querySelectorAll('.file-item').length === 5 && document.querySelector('#demo-scenarios').selectedOptions[0].dataset.demoScenario === 'pr'`), 'PR file tree');
+  await topEval(`(() => { const select = document.querySelector('#demo-scenarios'); select.options[1].selected = true; select.dispatchEvent(new Event('input', {bubbles:true})); select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+  await waitFor(() => topEval(`location.origin === ${JSON.stringify(new URL(payload.examplePrUrl).origin)} && document.querySelectorAll('.review-tree button[aria-label*="diff"]').length === 4 && document.querySelector('#demo-scenarios').selectedOptions[0].dataset.demoScenario === 'pr'`), 'PR file tree');
   const prUi = await topEval(`({
     demo: document.querySelector('#demo-notice')?.textContent.includes('Synthetic example'),
-    folders: [...document.querySelectorAll('.file-folder-name')].map(node => node.textContent),
-    imported: !!document.querySelector('[data-thread-id="gh-review-thread-900003"]'),
-    diffFiles: [...document.querySelectorAll('.file-item')].filter(item => item.querySelector('.file-kind')?.textContent === 'diff').length,
+    folders: [...document.querySelectorAll('.review-tree button[aria-expanded]')].map(node => node.getAttribute('aria-label').replace(/^(Expand|Collapse) /, '').split('/').pop()),
+    diffFiles: document.querySelectorAll('.review-tree button[aria-label*="diff"]').length,
   })`);
-  if (!prUi.demo || !prUi.imported || prUi.diffFiles !== 4 || !['assets','docs','src','payments','__tests__'].every(folder => prUi.folders.includes(folder))) {
+  const prState = await (await fetch(`${payload.examplePrUrl}/api/state`)).json();
+  if (!prUi.demo || !prState.threads.some(thread => thread.id === 'gh-review-thread-900003') || prUi.diffFiles !== 4 || !['assets','docs','src','payments','__tests__'].every(folder => prUi.folders.includes(folder))) {
     throw new Error(`PR fixture/UI contract failed: ${JSON.stringify(prUi)}`);
   }
-  const firstDiffId = await topEval(`document.querySelector('.file-item .file-kind')?.closest('.file-item').dataset.fileId`);
-  await topEval(`document.querySelector('.file-item[data-file-id=${JSON.stringify(firstDiffId)}]').click()`);
-  await waitFor(() => topEval(`document.querySelector('.pr-file-viewed-control input') !== null`), 'Viewed control');
-  await topEval(`document.querySelector('.pr-file-viewed-control input').click()`);
-  await waitFor(() => topEval(`document.querySelector('.file-item[data-file-id=${JSON.stringify(firstDiffId)}]').classList.contains('viewed') && document.querySelector('.file-item.active').dataset.fileId !== ${JSON.stringify(firstDiffId)}`), 'Viewed eye and next-unviewed progression');
+  const firstDiff = await topEval(`document.querySelector('.review-tree button[aria-label*="diff"]')?.getAttribute('aria-label')`);
+  await topEval(`document.querySelector('.review-tree button[aria-label=${JSON.stringify(firstDiff)}]').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-pr-viewed input') !== null`), 'Viewed control');
+  await topEval(`document.querySelector('.review-pr-viewed input').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-tree button[aria-label^=${JSON.stringify(firstDiff)}]')?.getAttribute('aria-label').includes('viewed') && document.querySelector('.review-tree button[aria-current="page"]')?.getAttribute('aria-label') !== ${JSON.stringify(firstDiff)}`), 'Viewed eye and next-unviewed progression');
 
   await topEval(`document.querySelector('#finish-review').click()`);
-  await waitFor(() => topEval(`!!document.querySelector('#pr-review-summary') && document.querySelector('#pr-dialog-title').textContent === 'Simulate demo PR review'`), 'PR Finish Review editor');
+  await waitFor(() => topEval(`!!document.querySelector('#pr-review-summary') && document.querySelector('.review-pr-publication')?.textContent.includes('Simulate demo PR review')`), 'PR Finish Review editor');
   await topEval(`(() => {
-    const summary=document.querySelector('#pr-review-summary'); summary.value += ' Browser-verified edit.'; summary.dispatchEvent(new Event('input',{bubbles:true}));
-    const include=document.querySelector('.pr-item-include-checkbox:not(:disabled)'); if (include && !include.checked) include.click();
-    document.querySelector('#pr-dialog-actions .pr-button.primary').click(); return true;
+    const summary=document.querySelector('#pr-review-summary'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(summary, summary.value + ' Browser-verified edit.'); summary.dispatchEvent(new Event('input',{bubbles:true}));
+    const include=document.querySelector('.review-pr-item input[type="checkbox"]:not(:disabled)'); if (include && !include.checked) include.click();
+    [...document.querySelectorAll('.review-pr-publication button')].find(button => button.textContent.trim() === 'Preview').click(); return true;
   })()`);
-  await waitFor(() => topEval(`document.querySelector('#pr-preview-gfm')?.textContent.includes('Browser-verified edit.') && document.querySelector('#pr-dialog-actions .pr-button.primary')?.textContent === 'OK — Simulate locally'`), 'exact GFM confirmation');
-  const gfm = await topEval(`document.querySelector('#pr-preview-gfm').textContent`);
+  await waitFor(() => topEval(`document.querySelector('[data-testid="pr-preview-gfm"]')?.textContent.includes('Browser-verified edit.') && [...document.querySelectorAll('.review-pr-publication button')].some(button => button.textContent === 'OK — Simulate locally')`), 'exact GFM confirmation');
+  const gfm = await topEval(`document.querySelector('[data-testid="pr-preview-gfm"]').textContent`);
   if (!gfm.includes('Action: COMMENT') || !gfm.includes('Reply to review thread 900003')) throw new Error(`Unexpected exact GFM: ${gfm}`);
   const prShot = await capture(cdp, 'demo-pr-confirmation.png');
-  await topEval(`document.querySelector('#pr-dialog-actions .pr-button.primary').click()`);
+  await topEval(`[...document.querySelectorAll('.review-pr-publication button')].find(button => button.textContent === 'OK — Simulate locally').click()`);
   await waitFor(() => topEval(`document.querySelector('#done-banner').textContent.includes('Demo publication simulated locally') && document.querySelector('#done-banner').textContent.includes('Nothing was sent to GitHub')`), 'demo-only publication result');
   const resultShot = await capture(cdp, 'demo-pr-result.png');
 

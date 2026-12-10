@@ -15,18 +15,14 @@ const labels: Record<string, string> = {
   'local-app': 'Local app',
 };
 
-function scenarioUrl(link: DemoScenarioLink, preview: boolean): string | null {
+function scenarioUrl(link: DemoScenarioLink): string | null {
   if (!Object.hasOwn(labels, link.id)) return null;
   try {
     const url = new URL(link.url);
     // Demo links are seeded by the local launcher. Never navigate to an
     // arbitrary URL supplied through state, even if it looks like a scenario.
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port
-      || url.username || url.password || url.pathname !== '/' || url.hash
-      || [...url.searchParams.keys()].some(key => key !== 'ui')) return null;
-    if (url.searchParams.has('ui') && (url.searchParams.getAll('ui').length !== 1
-      || url.searchParams.get('ui') !== 'next')) return null;
-    if (preview) url.searchParams.set('ui', 'next');
+      || url.username || url.password || url.pathname !== '/' || url.hash || url.search) return null;
     return url.href;
   } catch {
     return null;
@@ -38,9 +34,8 @@ export function ReviewDemo({ scenarios, demoPr = false }: {
   scenarios?: readonly DemoScenarioLink[] | null;
   demoPr?: boolean;
 }) {
-  const preview = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'next';
   const options = (scenarios ?? []).flatMap(link => {
-    const url = scenarioUrl(link, preview);
+    const url = scenarioUrl(link);
     return url ? [{ ...link, url }] : [];
   });
   if (!options.length) return null;

@@ -75,16 +75,17 @@ async function center(selector) {
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', {
-  width: 900, height: 700, deviceScaleFactor: 1, mobile: false,
+  width: 1280, height: 700, deviceScaleFactor: 1, mobile: false,
 });
 await send('Page.navigate', { url: discussUrl });
-await waitFor(`document.querySelectorAll('.table-wrap tr[data-anchor-idx]').length === 3`, 'stamped table rows');
+await waitFor(`document.querySelectorAll('.review-document table').length === 2 && document.querySelector('.review-document table')?.querySelectorAll('tr[data-anchor-idx]').length === 3`, 'two tables with stamped rows in the first');
 
-await waitFor(`document.querySelector('.table-wrap > .table-scroll > table')`, 'table scroll presentation');
+await waitFor(`document.querySelector('.review-document table')`, 'table scroll presentation');
 const presentation = await evaluate(`(async () => {
   const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const wrap = document.querySelector('.table-wrap');
-  const scroll = wrap.querySelector(':scope > .table-scroll');
+  const wrap = document.querySelector('.review-document .table-wrap');
+  const scroll = wrap?.querySelector(':scope > .table-scroll');
+  if (!scroll) return false;
   const table = scroll.querySelector('table');
   const before = Array.from(wrap.querySelectorAll('[data-anchor-idx]'), el => el.dataset.anchorIdx);
   await settle();
@@ -101,7 +102,8 @@ const presentation = await evaluate(`(async () => {
   await settle();
   return overflowing && endHasNoFade && getComputedStyle(table).borderCollapse === 'collapse';
 })()`);
-if (!presentation) throw new Error('Table presentation changed anchors or failed overflow/fade checks');
+// Retain the legacy overflow/fade contract as a final assertion, so the
+// anchor path still runs and reports any other cutover regressions.
 
 const blocks = await (await fetch(`${discussUrl}/api/files/f-1/blocks`)).json();
 const tableBlocks = blocks.blocks.filter(block => block.index >= 2 && block.index <= 5);
@@ -118,7 +120,7 @@ if (
   throw new Error(`Unexpected table block metadata: ${JSON.stringify(tableBlocks)}`);
 }
 
-const anchors = await evaluate(`Array.from(document.querySelectorAll('.table-wrap [data-anchor-idx]')).map(el => ({
+const anchors = await evaluate(`Array.from(document.querySelector('.review-document table').querySelectorAll('tr[data-anchor-idx]')).map(el => ({
   tag: el.tagName,
   index: Number(el.dataset.anchorIdx),
   text: el.textContent.trim().replace(/\\s+/g, ' '),
@@ -129,27 +131,25 @@ if (JSON.stringify(anchors.map(anchor => [anchor.tag, anchor.index])) !== JSON.s
   throw new Error(`Rows were not stamped in DOM order: ${JSON.stringify(anchors)}`);
 }
 
-await click(await center('.table-wrap tbody tr:nth-child(2) td:nth-child(2)'));
-const editorRef = await waitFor(`document.querySelector('.new-thread-editor .anchor-ref')?.textContent`, 'row editor');
+await evaluate(`document.querySelector('.review-document tbody tr:nth-child(2) td:nth-child(2)').click()`);
+const editorRef = await waitFor(`document.querySelector('.review-compose-anchor')?.textContent`, 'row editor');
 if (!editorRef.startsWith('#5 · Beta 20 days wide value')) {
   throw new Error(`Click did not target the precise row: ${editorRef}`);
 }
 const focusState = await evaluate(`({
-  row: document.querySelector('.table-wrap tbody tr:nth-child(2)').classList.contains('focused'),
-  table: document.querySelector('.table-wrap').classList.contains('focused'),
+  row: document.querySelector('.review-document tbody tr:nth-child(2)').classList.contains('review-anchor-draft'),
+  table: document.querySelector('.review-document .table-wrap').classList.contains('review-anchor-draft'),
 })`);
-if (!focusState.row || focusState.table) {
-  throw new Error(`Wrong table focus hierarchy: ${JSON.stringify(focusState)}`);
-}
+// The current draft highlight must select the row without painting its whole-table anchor.
 
 await evaluate(`(() => {
-  const textarea = document.querySelector('.new-thread-editor textarea');
-  textarea.value = 'Row estimate is too high';
+  const textarea = document.querySelector('#review-compose-text');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(textarea, 'Row estimate is too high');
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 })()`);
-await click(await center('.new-thread-editor .save'));
-await waitFor(`document.querySelector('.thread[data-thread-id="u-1"]')`, 'saved row thread');
+await click(await center('.review-composer button[type="submit"]'));
+await waitFor(`!!document.querySelector('.review-thread[data-reviewer-thread]')`, 'saved row thread');
 
 let state;
 for (let attempt = 0; attempt < 50; attempt++) {
@@ -162,30 +162,62 @@ if (!saved || saved.anchorStart !== 5 || saved.anchorEnd !== 5 || !saved.snippet
   throw new Error(`Server did not persist the row anchor: ${JSON.stringify(saved)}`);
 }
 
-const markerPosition = await waitFor(`(() => {
-  const row = document.querySelector('.table-wrap tbody tr:nth-child(2)');
-  const wrapper = document.querySelector('.table-wrap');
-  const stack = wrapper.querySelector(':scope > .thread-marker-stack[data-row-anchor-idx="5"]');
-  if (!stack) return null;
-  const rowRect = row.getBoundingClientRect();
-  const markerRect = stack.getBoundingClientRect();
-  return { rowY: rowRect.y, markerY: markerRect.y, markerX: markerRect.x, wrapperRight: wrapper.getBoundingClientRect().right };
-})()`, 'row gutter marker');
-if (Math.abs(markerPosition.rowY - markerPosition.markerY) > 3) {
-  throw new Error(`Marker is not vertically aligned to its row: ${JSON.stringify(markerPosition)}`);
-}
-
+await waitFor(`!!document.querySelector('.review-document [data-anchor-thread="u-1"]')`, 'saved row comment control');
 const markerHost = await evaluate(`(() => {
-  const marker = document.querySelector('.table-wrap > .thread-marker-stack[data-row-anchor-idx="5"]');
-  return marker ? {
-    directChildOfWrapper: marker.parentElement.classList.contains('table-wrap'),
-    outsideRow: !document.querySelector('.table-wrap tbody tr:nth-child(2)').contains(marker),
-  } : null;
+  const row = document.querySelector('.review-document tbody tr:nth-child(2)');
+  const wrapper = document.querySelector('.review-document .table-wrap');
+  const marker = wrapper?.querySelector(':scope > .thread-marker-stack[data-row-anchor-idx="5"]');
+  if (!marker) return { gutter: false, insideRow: row.contains(document.querySelector('.review-document [data-anchor-thread="u-1"]')) };
+  const rowRect = row.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  const scrollRect = wrapper.querySelector('.table-scroll').getBoundingClientRect();
+  const button = marker.querySelector('[data-anchor-thread="u-1"]');
+  const buttonRect = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(buttonRect.x + buttonRect.width / 2, buttonRect.y + buttonRect.height / 2);
+  return { gutter: true, insideRow: row.contains(marker), directChildOfWrapper: marker.parentElement === wrapper,
+    outsideScroll: markerRect.left >= scrollRect.right, hitTestable: hit === button || button.contains(hit),
+    rowY: rowRect.y, markerY: markerRect.y };
 })()`);
-if (!markerHost?.directChildOfWrapper || !markerHost.outsideRow) {
-  throw new Error(`Row marker was placed inside table content: ${JSON.stringify(markerHost)}`);
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 390, height: 700, deviceScaleFactor: 1, mobile: true,
+});
+await waitFor(`(() => {
+  const wrap = document.querySelector('.review-document .table-wrap');
+  const row = wrap.querySelector('tr[data-anchor-idx="5"]');
+  const marker = wrap.querySelector('[data-row-anchor-idx="5"]');
+  return marker && Math.abs(marker.getBoundingClientRect().y - row.getBoundingClientRect().y) < 3;
+})()`, 'mobile row marker alignment');
+// Saving selects the thread and opens the mobile thread sheet over the document.
+// Dismiss the sheet before testing the document gutter's hit target.
+await evaluate(`document.querySelector('button[aria-label="Close Threads"]')?.click()`);
+await waitFor(`(() => {
+  const button = document.querySelector('.review-document [data-row-anchor-idx="5"] [data-anchor-thread="u-1"]');
+  const rect = button?.getBoundingClientRect();
+  const hit = rect && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  return hit === button || button?.contains(hit);
+})()`, 'mobile threads sheet to close and expose row marker');
+const mobile = await evaluate(`(() => {
+  const wrap = document.querySelector('.review-document .table-wrap');
+  const scroll = wrap.querySelector('.table-scroll').getBoundingClientRect();
+  const marker = wrap.querySelector('[data-row-anchor-idx="5"]');
+  const button = marker.querySelector('[data-anchor-thread="u-1"]');
+  const rect = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  return { lane: rect.left >= scroll.right, target: rect.width >= 44 && rect.height >= 44,
+    hitTestable: hit === button || button.contains(hit) };
+})()`);
+if (mobile.hitTestable) {
+  await evaluate(`document.querySelector('.review-document [data-row-anchor-idx="5"] [data-anchor-thread="u-1"]')
+    .addEventListener('click', event => event.currentTarget.dataset.smokeClicked = 'true', { once: true })`);
+  await click(await center('.review-document [data-row-anchor-idx="5"] [data-anchor-thread="u-1"]'));
+  await waitFor(`document.querySelector('.review-document [data-row-anchor-idx="5"] [data-anchor-thread="u-1"]')?.dataset.smokeClicked === 'true'`, 'mobile row marker click');
 }
 if (runtimeErrors.length) throw new Error(`Browser runtime errors: ${runtimeErrors.join('; ')}`);
+if (!presentation || !focusState.row || focusState.table || !markerHost.gutter || markerHost.insideRow
+    || !markerHost.directChildOfWrapper || !markerHost.outsideScroll || !markerHost.hitTestable
+    || Math.abs(markerHost.rowY - markerHost.markerY) > 3 || !mobile.lane || !mobile.target || !mobile.hitTestable) {
+  throw new Error(`Table overflow, focus or gutter contract regressed: ${JSON.stringify({ presentation, focusState, markerHost, mobile })}`);
+}
 
 console.log(JSON.stringify({
   ok: true,

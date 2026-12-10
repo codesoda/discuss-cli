@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Download file** in the review toolbar saves the file you are reading, with its current content and its own name. It follows the file you switch to, and it works in a shared review. A diff pane downloads as `<name>.diff`, and piped input as `stdin.md`.
 - `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
 
+### Changed
+
+- The review page gives the document the full width on phones. Files and threads open in side panels, and the comment box stays above the keyboard. The desktop review keeps its three-pane layout. The CLI bundles the new page; no frontend server or Node.js install is needed.
+
 ### Fixed
 
 - Config load errors no longer print a `transcription_command` value.

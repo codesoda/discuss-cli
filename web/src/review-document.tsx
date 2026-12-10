@@ -4,7 +4,7 @@ import { Button } from './siteplane/components/button';
 import { anchorBreadcrumb, anchorElement, anchorIndex, anchorSnippet, closestAnchor, selectedAnchorRange, type AnchorRange } from './markdown-anchors';
 import { highlightReviewCode } from './review-prism';
 import type { ImageAnchor } from './review-anchors';
-import type { ReviewFile } from './review-model';
+import type { ReviewFile, ReviewThread } from './review-model';
 import type { ReviewProposalPreview } from './review-proposals';
 import { isDiffFileHeading, prepareReviewDiff } from './review-diff';
 import { installImageReview, type ImageReviewHandle } from './review-image';
@@ -22,10 +22,12 @@ interface AnchoredThread {
   anchorEnd: number;
   orphaned?: boolean;
   imageAnchor?: ImageAnchor;
+  kind?: ReviewThread['kind'];
 }
 
 export interface ReviewDocumentHandle {
   jumpTo(index: number): boolean;
+  anchorNode(index: number): Element | null;
   jumpToImageThread(id: string): boolean;
   anchorAt(target: Element): DocumentAnchor | null;
 }
@@ -45,6 +47,7 @@ interface ReviewDocumentProps {
   diffFileAction?: ReactNode;
   threads: readonly AnchoredThread[];
   activeThreadId?: string;
+  draftRange?: Pick<DocumentAnchor, 'startIdx' | 'endIdx'>;
   imageDraft?: ImageAnchor;
   onComment(anchor: DocumentAnchor): void;
   onImageComment(anchor: ImageAnchor): void;
@@ -62,25 +65,74 @@ function makeControl(doc: Document, className: string, label: string, data: Reco
   return control;
 }
 
+function mountTablePresentation(root: Element) {
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const wrap = entry.target.closest('.table-wrap');
+      if (wrap) updateTablePresentation(wrap);
+    }
+  });
+  const listeners: { scroll: Element; update: () => void }[] = [];
+  for (const wrap of root.querySelectorAll('.table-wrap')) {
+    const table = wrap.querySelector(':scope > table');
+    if (table) {
+      const scroll = root.ownerDocument.createElement('div');
+      scroll.className = 'table-scroll';
+      table.before(scroll);
+      scroll.append(table);
+    }
+    const scroll = wrap.querySelector(':scope > .table-scroll');
+    const innerTable = scroll?.querySelector('table');
+    if (!scroll || !innerTable) continue;
+    const update = () => updateTablePresentation(wrap);
+    scroll.addEventListener('scroll', update, { passive: true });
+    listeners.push({ scroll, update });
+    observer.observe(scroll);
+    observer.observe(innerTable);
+    update();
+  }
+  return () => {
+    observer.disconnect();
+    for (const { scroll, update } of listeners) scroll.removeEventListener('scroll', update);
+  };
+}
+
+function updateTablePresentation(wrap: Element) {
+  const scroll = wrap.querySelector('.table-scroll');
+  if (!scroll) return;
+  wrap.classList.toggle('can-scroll-right', scroll.scrollWidth - scroll.clientWidth - scroll.scrollLeft > 1);
+  for (const controls of wrap.querySelectorAll<HTMLElement>(':scope > [data-row-anchor-idx]')) {
+    const row = wrap.querySelector(`tr[data-anchor-idx="${controls.dataset.rowAnchorIdx}"]`);
+    if (row) controls.style.top = `${row.getBoundingClientRect().top - wrap.getBoundingClientRect().top + 1}px`;
+  }
+}
+
 function mountAnchorControls(root: Element) {
   for (const anchor of root.querySelectorAll('[data-anchor-idx]')) {
     const index = anchorIndex(anchor);
     if (index === null) continue;
-    const cell = anchor.tagName === 'TR' ? anchor.firstElementChild : null;
-    const host = cell ?? anchor;
-    host.classList.add(cell ? 'review-anchor-cell' : 'review-anchor-host');
+    const row = anchor.tagName === 'TR';
+    const wrapper = row ? anchor.closest('.table-wrap') : null;
+    const host = wrapper ?? anchor;
+    if (!row) host.classList.add('review-anchor-host');
     const controls = root.ownerDocument.createElement('span');
-    controls.className = 'review-anchor-actions';
+    controls.className = row ? 'review-anchor-actions thread-marker-stack' : 'review-anchor-actions';
     controls.dataset.discussDecoration = '';
     controls.dataset.anchorActions = String(index);
+    if (row) controls.dataset.rowAnchorIdx = String(index);
     const heading = isDiffFileHeading(anchor);
     const label = heading ? `Start a thread on ${anchor.querySelector('code')?.textContent || 'the file'} itself, not a particular line` : `Comment on block ${index}`;
     const add = makeControl(root.ownerDocument, 'review-add-anchor', label, { anchorComment: String(index) });
     if (heading) add.innerHTML = '<svg class="review-diff-comment-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 2.5h12v8H8l-3.5 3v-3H2z"/></svg>';
-    else add.textContent = '+';
+    else add.innerHTML = `<svg class="review-comment-glyph" viewBox="0 0 22 20" width="22" height="20" aria-hidden="true">
+      <path class="review-comment-shape" d="M11 1a9.5 9 0 0 1 0 18H3a1.5 1.5 0 0 1-1.5-1.5V10A9.5 9 0 0 1 11 1Z" />
+      <path class="review-edit-glyph" d="M5 15.5 6 12l8-8 3 3-8 8zM12.5 5.5l3 3" />
+      <g class="review-comment-dots"><circle cx="6.5" cy="11.5" r=".85" /><circle cx="11" cy="11.5" r=".85" /><circle cx="15.5" cy="11.5" r=".85" /></g>
+    </svg>`;
     controls.append(add);
     host.append(controls);
   }
+  for (const wrap of root.querySelectorAll('.table-wrap')) updateTablePresentation(wrap);
 }
 
 function mountCodeLineControls(root: Element) {
@@ -133,9 +185,9 @@ function syncThreadControls(root: Element, threads: readonly AnchoredThread[], a
     const add = controls.querySelector<HTMLButtonElement>('[data-anchor-comment]');
     if (add) {
       add.disabled = complete;
-      if (!add.querySelector('svg')) {
-        const editBlock = editing && !controls.closest('tr');
-        add.textContent = editBlock ? 'Edit' : '+';
+      if (add.querySelector('.review-comment-glyph')) {
+        const editBlock = editing && !controls.hasAttribute('data-row-anchor-idx');
+        add.toggleAttribute('data-edit', editBlock);
         add.setAttribute('aria-label', `${editBlock ? 'Edit block' : 'Comment on block'} ${index}`);
       }
     }
@@ -145,7 +197,7 @@ function syncThreadControls(root: Element, threads: readonly AnchoredThread[], a
       const marker = existing.get(thread.id) ?? makeControl(root.ownerDocument, 'review-anchor-marker',
         `Open comment ${position + 1} on block ${index}`, { anchorThread: thread.id });
       existing.delete(thread.id);
-      marker.textContent = String(position + 1);
+      marker.textContent = thread.kind === 'prepopulated' ? String(position + 1) : '•';
       marker.setAttribute('aria-label', `Open comment ${position + 1} on block ${index}`);
       marker.setAttribute('aria-current', thread.id === activeThreadId ? 'true' : 'false');
       if (!marker.isConnected) controls.append(marker);
@@ -225,7 +277,7 @@ function updateProposalPreview(root: Element, preview: ReviewProposalPreview) {
 
 /** Keep the server-owned document isolated from React's reconciliation. */
 export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, threads, activeThreadId, complete, foldSections,
-  editing = false, onEditBlock, onDocumentPrepared, proposalPreview, diffFileAction, imageDraft, onComment, onImageComment, onOpenThread }: ReviewDocumentProps) {
+  editing = false, onEditBlock, onDocumentPrepared, proposalPreview, diffFileAction, draftRange, imageDraft, onComment, onImageComment, onOpenThread }: ReviewDocumentProps) {
   const host = useRef<HTMLDivElement>(null);
   const node = useRef<HTMLElement>(null);
   const imageReview = useRef<ImageReviewHandle | null>(null);
@@ -233,6 +285,8 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
   const callbacks = useRef({ onImageComment, onOpenThread, onDocumentPrepared });
   callbacks.current = { onImageComment, onOpenThread, onDocumentPrepared };
   const [selection, setSelection] = useState<ReturnType<typeof selectedAnchorRange>>(null);
+  const [headings, setHeadings] = useState<{ element: HTMLElement; text: string; level: number }[]>([]);
+  const [activeHeading, setActiveHeading] = useState(0);
   const [diffActionHost, setDiffActionHost] = useState<HTMLElement | null>(null);
   useImperativeHandle(ref, () => ({ jumpTo(index) {
     const target = node.current && anchorElement(node.current, index);
@@ -244,7 +298,8 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'center', inline: 'nearest' });
     return true;
-  }, jumpToImageThread: id => imageReview.current?.jumpToThread(id) ?? false, anchorAt(target) {
+  }, anchorNode: index => node.current && anchorElement(node.current, index),
+  jumpToImageThread: id => imageReview.current?.jumpToThread(id) ?? false, anchorAt(target) {
     const root = node.current;
     if (!root || target.closest('a, button, input, textarea, select, summary, [data-discuss-decoration]')) return null;
     const anchor = closestAnchor(root, target);
@@ -290,10 +345,40 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
     if (foldSections) foldHeadingSections(section);
     highlightReviewCode(section);
     mountCodeLineControls(section);
+    const disposeTables = mountTablePresentation(section);
     mountAnchorControls(section);
     (window as MermaidWindow).__discussRenderMermaid?.();
     callbacks.current.onDocumentPrepared?.();
+    return disposeTables;
   }, [fileId, kind, html, acceptFirstPaint, foldSections]);
+
+  useLayoutEffect(() => {
+    const elements = kind === 'markdown' ? node.current?.querySelectorAll<HTMLElement>('h1, h2, h3, h4') : undefined;
+    const outline = Array.from(elements ?? [], element => {
+      const title = element.cloneNode(true) as HTMLElement;
+      title.querySelectorAll('[data-discuss-decoration]').forEach(decoration => decoration.remove());
+      return { element, text: title.textContent?.trim() ?? '', level: Number(element.tagName.slice(1)) };
+    }).filter(entry => entry.text);
+    setHeadings(outline);
+    if (outline.length < 2) return;
+    let frame = 0;
+    const update = () => {
+      const top = document.querySelector('.review-top')?.getBoundingClientRect().bottom ?? 0;
+      let current = 0;
+      for (const [index, { element }] of outline.entries()) {
+        if (!element.getClientRects().length) continue;
+        const y = element.getBoundingClientRect().top;
+        if (y > window.innerHeight) break;
+        current = index;
+        if (y >= top) break;
+      }
+      setActiveHeading(current);
+    };
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    return () => { window.removeEventListener('scroll', schedule); cancelAnimationFrame(frame); };
+  }, [fileId, kind, html, foldSections]);
 
   useLayoutEffect(() => {
     const root = node.current;
@@ -317,6 +402,21 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
     if (kind === 'image') imageReview.current?.update(threads, activeThreadId, imageDraft, complete);
     else if (node.current) syncThreadControls(node.current, threads, activeThreadId, complete, editing);
   }, [fileId, kind, html, acceptFirstPaint, foldSections, threads, activeThreadId, complete, editing, imageDraft]);
+
+  useLayoutEffect(() => {
+    const section = node.current;
+    if (!section || kind === 'image' || kind === 'html') return;
+    const selected = complete ? undefined : threads.find(thread => thread.id === activeThreadId && !thread.orphaned);
+    for (const anchor of section.querySelectorAll('[data-anchor-idx]')) {
+      const index = anchorIndex(anchor);
+      anchor.classList.toggle('review-anchor-open', index !== null && !!selected && index >= selected.anchorStart && index <= selected.anchorEnd);
+      anchor.classList.toggle('review-anchor-draft', index !== null && !!draftRange && index >= draftRange.startIdx && index <= draftRange.endIdx);
+      const actions = anchor.tagName === 'TR'
+        ? anchor.closest('.table-wrap')?.querySelector(`[data-row-anchor-idx="${index}"]`)
+        : anchor.querySelector(':scope > .review-anchor-actions');
+      actions?.toggleAttribute('data-draft-start', index !== null && index === draftRange?.startIdx);
+    }
+  }, [html, fileId, kind, foldSections, threads, activeThreadId, draftRange, complete]);
 
   useLayoutEffect(() => {
     if (complete || editing || kind === 'image' || kind === 'html') return;
@@ -404,7 +504,17 @@ export function ReviewDocument({ ref, fileId, kind, html, acceptFirstPaint, thre
     else comment({ startIdx: index, endIdx: index, lineRange: null });
   }
 
+  const longestHeading = Math.max(1, ...headings.map(heading => heading.text.length));
   return <>
+    {headings.length > 1 && <nav className="review-heading-map" aria-label="Document outline">
+      {headings.map(({ element, text, level }, index) => <button type="button" key={index}
+        aria-label={text} aria-current={index === activeHeading || undefined} title={text}
+        style={{ marginInlineStart: (level - 1) * 4, '--review-heading-bar': `${Math.max(18, 158 * text.length / longestHeading)}px` } as React.CSSProperties}
+        onClick={() => {
+          for (let details = element.closest('details:not([open])'); details instanceof HTMLDetailsElement; details = details.parentElement?.closest('details:not([open])') ?? null) details.open = true;
+          element.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        }} />)}
+    </nav>}
     <div className="review-document" ref={host} onClick={onClick} onKeyDown={onKeyDown} />
     {diffActionHost && diffFileAction && createPortal(diffFileAction, diffActionHost)}
     {selection && !complete && !editing && <Button className="review-selection-action" size="sm" type="button"

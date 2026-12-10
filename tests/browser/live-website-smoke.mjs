@@ -229,42 +229,42 @@ async function run() {
   }
 
   phase = 'element thread lifecycle';
-  await waitFor(() => topEval(`document.body.classList.contains('inspecting')`), 'automatic inspect mode');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`), 'automatic inspect mode');
   await waitFor(() => frameEval(`document.documentElement.style.cursor === 'crosshair'`), 'live inspector crosshair');
   const selectPoint = await framePoint('#select-me');
   if (process.env.VERBOSE_BROWSER) console.error(JSON.stringify({ selectPoint }));
   await pointerClick(selectPoint);
-  await waitFor(() => topEval(`!!document.querySelector('.html-thread-editor')`), 'pointer-created element editor');
-  await topEval(`(() => { const t=document.querySelector('.html-thread-editor textarea'); t.value='Live browser thread'; t.dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('.html-thread-editor .save').click(); return true; })()`);
+  await waitFor(() => topEval(`!!document.querySelector('#review-compose-text')`), 'pointer-created element editor');
+  await topEval(`(() => { const t=document.querySelector('#review-compose-text'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Live browser thread'); t.dispatchEvent(new Event('input',{bubbles:true})); setTimeout(() => document.querySelector('.review-composer button[type="submit"]').click(), 350); return true; })()`);
   await waitFor(async () => (await (await fetch(endpoints.state)).json()).threads?.[0]?.elementAnchor, 'saved live element anchor');
   let state = await (await fetch(endpoints.state)).json();
   const anchor = state.threads[0].elementAnchor;
   if (anchor.route !== '/start?from=e2e#initial' || anchor.accessibleName !== 'Review target' || anchor.selector !== '#select-me') throw new Error(`Incomplete live anchor context: ${JSON.stringify(anchor)}`);
 
   phase = 'SPA route tracking';
-  await waitFor(() => topEval(`document.body.classList.contains('inspecting') && document.querySelector('#inspect-toggle').getAttribute('aria-pressed') === 'false'`), 'commenting persists after live save');
-  await topEval(`document.querySelector('#inspect-toggle').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`), 'commenting persists after live save');
+  await topEval(`[...document.querySelectorAll('.review-prototype-actions button')].find(button => button.textContent === 'Interact').click()`);
   await waitFor(() => frameEval(`document.documentElement.style.cursor !== 'crosshair'`), 'Interact releases live prototype');
   await pointerClick(await framePoint('#spa-push'));
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/route-two?step=push#target'`), 'pushState route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/route-two?step=push#target'`), 'pushState route report');
   await waitFor(() => frameEval(`document.querySelector('[data-discuss-inspector]').getAttribute('data-discuss-marker-count') === '0'`), 'route-scoped marker hidden');
   state = await (await fetch(endpoints.state)).json();
   if (state.threads[0].orphaned) throw new Error('Off-route anchor was incorrectly detached');
   await pointerClick(await framePoint('#spa-replace'));
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/route-three?step=replace'`), 'replaceState route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/route-three?step=replace'`), 'replaceState route report');
   await pointerClick(await framePoint('#spa-back'));
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/start?from=e2e#initial'`), 'popstate route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/start?from=e2e#initial'`), 'popstate route report');
   await pointerClick(await framePoint('#hash-route'));
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent.endsWith('#changed')`), 'hash route report');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent.endsWith('#changed')`), 'hash route report');
   await frameEval('history.back()');
-  await waitFor(() => topEval(`document.querySelector('.live-route-value').textContent === '/start?from=e2e#initial'`), 'hash popstate return');
+  await waitFor(() => topEval(`document.querySelector('.review-prototype-route code').textContent === '/start?from=e2e#initial'`), 'hash popstate return');
   await waitFor(() => frameEval(`document.querySelector('[data-discuss-inspector]').getAttribute('data-discuss-marker-count') === '1'`), 'route-scoped marker restored');
 
-  await topEval(`document.querySelector('.element-thread .thread-close').click()`);
-  await waitFor(() => topEval(`!document.querySelector('.element-thread').classList.contains('open')`), 'thread close');
+  await topEval(`document.querySelector('.review-thread-heading[aria-expanded="true"]').click()`);
+  await waitFor(() => topEval(`document.querySelector('.review-thread-heading')?.getAttribute('aria-expanded') === 'false'`), 'thread close');
   await pointerClick(await framePoint('#select-me', 'marker'));
-  await waitFor(() => topEval(`document.querySelector('.element-thread').classList.contains('open')`), 'marker reopen');
-  await waitFor(() => frameEval(`document.querySelector('[data-discuss-inspector]').getAttribute('data-discuss-focused-thread') === 'u-1'`), 'persistent highlight');
+  await waitFor(() => topEval(`document.querySelector('.review-thread-heading')?.getAttribute('aria-expanded') === 'true'`), 'marker reopen');
+  await waitFor(() => frameEval(`document.querySelector('[data-discuss-inspector]').getAttribute('data-discuss-focused-thread') === 'u-1'`), 'marker reopens thread and focuses its element');
   await delay(1100);
   if (!(await frameEval(`document.querySelector('[data-discuss-inspector]').getAttribute('data-discuss-focused-thread') === 'u-1'`))) throw new Error('Element highlight was not persistent');
   phase = 'element detachment';
@@ -278,11 +278,11 @@ async function run() {
   if (!(await frameEval(`location.origin === ${JSON.stringify(new URL(proxyUrl).origin)}`))) throw new Error('Same-origin redirect escaped proxy');
   await topEval(`window.confirm = message => { window.__externalPrompt = message; return false; }`);
   await frameEval(`location.href='/cross-redirect'`);
-  await waitFor(() => topEval(`document.body.dataset.discussExternalNavigation === 'https://example.invalid/outside'`), 'cross-origin redirect prompt');
+  await waitFor(() => topEval(`window.__externalPrompt?.includes('https://example.invalid/outside')`), 'cross-origin redirect prompt');
   if (!(await frameEval(`location.origin === ${JSON.stringify(new URL(proxyUrl).origin)} && document.body.textContent.includes('External navigation blocked')`))) throw new Error('Cross-origin redirect escaped proxy interstitial');
-  await topEval(`delete document.body.dataset.discussExternalNavigation`);
+  await topEval(`delete window.__externalPrompt`);
   await frameEval(`location.href='/backslash-redirect'`);
-  await waitFor(() => topEval(`document.body.dataset.discussExternalNavigation === 'http://example.invalid/backslash'`), 'backslash cross-origin redirect prompt');
+  await waitFor(() => topEval(`window.__externalPrompt?.includes('http://example.invalid/backslash')`), 'backslash cross-origin redirect prompt');
   if (!(await frameEval(`location.origin === ${JSON.stringify(new URL(proxyUrl).origin)} && document.body.textContent.includes('External navigation blocked')`))) throw new Error('Backslash redirect escaped proxy interstitial');
 
   if (cdp.runtimeErrors.length) throw new Error(`Browser runtime errors: ${cdp.runtimeErrors.join('; ')}`);

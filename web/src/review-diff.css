@@ -22,7 +22,7 @@
 }
 .review-document .review-diff-file-heading {
   position: sticky;
-  inset-block-start: var(--review-header-height, 48px);
+  inset-block-start: calc(var(--review-header-height, 48px) + var(--review-demo-height, 0px));
   z-index: 4;
   display: flex;
   align-items: center;
