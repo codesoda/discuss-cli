@@ -4,15 +4,21 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const web = fileURLToPath(new URL('../', import.meta.url));
-const artifact = new URL('../../assets/ui/index.html', import.meta.url);
+const artifacts = ['assets/ui/index.html', 'assets/mermaid.min.js'];
+const readArtifacts = () => Promise.all(artifacts.map(path => readFile(new URL(`../../${path}`, import.meta.url))));
 const run = () => {
   const result = spawnSync('npm', ['run', 'build'], { cwd: web, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`build failed: ${result.status}`);
 };
-const bundled = await readFile(artifact);
+const bundled = await readArtifacts();
 run();
-const first = await readFile(artifact);
-assert.ok(first.equals(bundled), 'checked-in UI differs from a clean build; rebuild and commit assets/ui/index.html');
+const first = await readArtifacts();
+for (const [i, artifact] of artifacts.entries()) {
+  assert.ok(first[i].equals(bundled[i]), `${artifact} differs from a clean build; rebuild and commit it`);
+}
 run();
-assert.ok((await readFile(artifact)).equals(first), 'two successive builds produced different HTML');
-console.log('Both builds match the checked-in UI artifact byte for byte');
+const second = await readArtifacts();
+for (const [i, artifact] of artifacts.entries()) {
+  assert.ok(second[i].equals(first[i]), `two successive builds produced different ${artifact}`);
+}
+console.log('Both builds match the checked-in HTML and Mermaid assets byte for byte');

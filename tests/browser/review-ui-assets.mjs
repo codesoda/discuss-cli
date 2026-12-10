@@ -126,6 +126,36 @@ test('a copied binary serves bundled highlighting and Mermaid without external r
   });
 });
 
+test('the packaged Mermaid renderer loads only when a diagram appears and is reused', async () => {
+  const initial = '# Plain Markdown\n';
+  const diagram = '# Diagrams\n\n```mermaid\nsequenceDiagram\n  Alice->>Bob: Review this\n```\n\n```mermaid\nflowchart LR\n  A[Read] --> B[Review]\n```\n';
+  await withReview({ 'plain.md': initial, 'diagrams.md': diagram }, [], async (browser, url) => {
+    const page = await browser.newPage();
+    const assets = [];
+    await page.route('**/*', route => {
+      const request = new URL(route.request().url());
+      if (request.origin !== url.origin) return route.abort();
+      if (request.pathname === '/assets/mermaid.min.js') assets.push(request.pathname);
+      return route.continue();
+    });
+    await page.goto(url.href, { waitUntil: 'load' });
+    await page.getByRole('heading', { name: 'Plain Markdown' }).waitFor();
+    assert.deepEqual(assets, [], 'plain reviews do not load Mermaid even when another file has diagrams');
+    const files = page.getByRole('navigation', { name: 'Files' });
+    const diagrams = files.getByRole('button', { name: /diagrams\.md/ });
+    const svgs = page.locator('#doc-content pre[data-mermaid="rendered"] svg');
+    for (let i = 0; i < 2; i++) {
+      await diagrams.click();
+      await svgs.filter({ hasText: 'Review this' }).waitFor();
+      await svgs.filter({ hasText: 'Read' }).waitFor();
+      assert.equal(await svgs.count(), 2);
+      assert.deepEqual(assets, ['/assets/mermaid.min.js']);
+      await files.getByRole('button', { name: /plain\.md/ }).click();
+      await page.getByRole('heading', { name: 'Plain Markdown' }).waitFor();
+    }
+  });
+});
+
 test('desktop document outline and anchored composer retain the original layout in both themes', async () => {
   const body = '# Reading fixture\n\nFirst paragraph.\n\n## Rotate with a draft\n\nA paragraph to comment on.\n';
   await withReview({ 'notes.md': body, 'checklist.md': '# Checklist\n' }, [], async (browser, url) => {

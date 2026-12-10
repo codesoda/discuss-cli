@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Config load errors no longer print a `transcription_command` value.
+- Updated the bundled Mermaid renderer to address security advisories. It still loads only when a review displays a Mermaid diagram and does not contact a CDN.
 
 ## [0.14.0] - 2026-12-07
 
