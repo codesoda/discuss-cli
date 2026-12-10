@@ -126,6 +126,60 @@ test('a copied binary serves bundled highlighting and Mermaid without external r
   });
 });
 
+test('the packaged Mermaid renderer draws architecture, mindmap, and ELK without a network fallback', async () => {
+  const markdown = `# Offline diagrams
+
+\`\`\`mermaid
+architecture-beta
+  group api(cloud)[API]
+  service db(database)[Database] in api
+  service gateway(server)[Gateway] in api
+  db:L -- R:gateway
+\`\`\`
+
+\`\`\`mermaid
+mindmap
+  root((Review plan))
+    Draft feedback
+\`\`\`
+
+\`\`\`mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+  A[ELK start] --> B[ELK finish]
+\`\`\`
+`;
+  await withReview({ 'offline-diagrams.md': markdown }, [], async (browser, url) => {
+    const page = await browser.newPage();
+    const offOrigin = [];
+    const scripts = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => {
+      const request = route.request();
+      const target = new URL(request.url());
+      if (target.origin !== url.origin) {
+        offOrigin.push(target.href);
+        return route.abort();
+      }
+      if (request.resourceType() === 'script') scripts.push(target.pathname);
+      return route.continue();
+    });
+    await page.goto(url.href);
+    const diagrams = page.locator('#doc-content pre[data-mermaid="rendered"] > svg');
+    await diagrams.filter({ hasText: 'Database' }).waitFor();
+    await diagrams.filter({ hasText: 'Review plan' }).waitFor();
+    await diagrams.filter({ hasText: 'ELK finish' }).waitFor();
+    assert.equal(await diagrams.count(), 3);
+    assert.deepEqual(scripts, ['/assets/mermaid.min.js']);
+    assert.deepEqual(offOrigin, []);
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('the packaged Mermaid renderer loads only when a diagram appears and is reused', async () => {
   const initial = '# Plain Markdown\n';
   const diagram = '# Diagrams\n\n```mermaid\nsequenceDiagram\n  Alice->>Bob: Review this\n```\n\n```mermaid\nflowchart LR\n  A[Read] --> B[Review]\n```\n';

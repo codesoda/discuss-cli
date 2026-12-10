@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+/** Preserve notice text except for the repository's LF line endings. */
+export function noticeBlock(label: string, text: string, kind: 'html' | 'javascript'): string {
+  const [open, close] = kind === 'html' ? ['<!--', '-->'] : ['/*!', '*/'];
+  const normalized = text.replaceAll('\r\n', '\n');
+  if (normalized.includes(close)) throw new Error(`Unsafe ${kind} comment in ${label}`);
+  return `${open} ${label}\n${normalized}\n${close}`;
+}
+
 /** Keep license text in the served artifact, including when released as a lone binary. */
 export function embeddedNotices(): string[] {
   const web = resolve(import.meta.dirname, '..');
@@ -8,11 +16,7 @@ export function embeddedNotices(): string[] {
     packages: Record<string, { dev?: boolean; version?: string }>;
   };
   function format(label: string, filename: string) {
-    // Some npm notices have CRLF line endings. Match the artifact's tracked
-    // LF format without changing the notice text.
-    const text = readFileSync(resolve(web, filename), 'utf8').replaceAll('\r\n', '\n');
-    if (text.includes('-->')) throw new Error(`Unsafe HTML comment in ${filename}`);
-    return `<!-- ${label}\n${text}\n-->`;
+    return noticeBlock(label, readFileSync(resolve(web, filename), 'utf8'), 'html');
   }
 
   const notices = ['LICENSE.siteplane-ui', 'TRADEMARKS.siteplane-ui.md'].map(name => format(name, name));

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { transformWithEsbuild } from 'vite';
+import { noticeBlock } from './license-notices.ts';
 
 // Take the official standalone browser build; the CLI embeds it as a separate asset.
 const packageDir = new URL('../node_modules/mermaid/', import.meta.url);
@@ -13,8 +14,7 @@ const { code } = await transformWithEsbuild(bundle, 'mermaid.min.js', {
 });
 const { version } = JSON.parse(await readFile(new URL('package.json', packageDir), 'utf8'));
 const notices = await Promise.all(['LICENSE', 'THIRD_PARTY_NOTICES'].map(async name => {
-  const text = (await readFile(new URL(name, packageDir), 'utf8')).replaceAll('\r\n', '\n').trimEnd();
-  if (text.includes('*/')) throw new Error(`Unsafe comment in Mermaid ${name}`);
-  return `/*! Mermaid ${version} ${name}\n${text}\n*/`;
+  const text = await readFile(new URL(name, packageDir), 'utf8');
+  return noticeBlock(`Mermaid ${version} ${name}`, text, 'javascript');
 }));
 await writeFile(output, `${code}\n${notices.join('\n')}\n`);
