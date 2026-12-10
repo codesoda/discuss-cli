@@ -30,6 +30,8 @@
 .review-followup:not([hidden]) { display: grid; gap: 8px; }
 .review-followup textarea { min-height: 52px; resize: vertical; background: var(--review-bg); }
 .review-followup .review-followup-resolve { border-color: var(--review-line); }
+.review-followup .review-thread-actions button { white-space: nowrap; }
+.review-followup button kbd { font: inherit; font-size: 11px; opacity: 0.75; margin-inline-start: 4px; }
 .review-message { border-block-start: 1px solid var(--review-line); padding-block-start: 6px; }
 .review-message small { display: block; color: var(--review-muted); margin-block-end: 3px; }
 .review-thread-actions { display: flex; flex-wrap: wrap; gap: 5px; }
