@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Thread cards show keyboard shortcuts on **Save** and **Resolve**. Save follows the Enter-to-send setting, and `⌘⇧↵` (`Ctrl+Shift+Enter`) resolves the thread from the note box. Save stays disabled until the note has text.
 - `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
 
+### Changed
+
+- The review page gives the document the full width on phones. Files and threads open in side panels, and the comment box stays above the keyboard. The desktop review keeps its three-pane layout. The CLI bundles the new page; no frontend server or Node.js install is needed.
+
 ### Fixed
 
 - Config load errors no longer print a `transcription_command` value.

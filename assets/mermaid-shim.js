@@ -3,8 +3,7 @@
   let renderSeq = 0;
   let mermaidLoaded = false;
 
-  // Mark each block before Prism runs so highlightCodeBlocks() in
-  // discuss.html can skip syntax highlighting for mermaid sources.
+  // Mark each Mermaid block before the review page runs Prism.
   function markBlocks() {
     const blocks = Array.from(document.querySelectorAll(selector)).filter(
       function (code) {

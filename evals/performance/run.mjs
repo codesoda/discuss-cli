@@ -40,18 +40,20 @@ async function scenario(page, base, name, config, waitEvent) {
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__perfStreamOpen === true);
   const id = seeded[0].id;
-  await page.locator(`.thread-marker[data-thread-id="${id}"]`).first().click();
-  const thread = page.locator(`.thread[data-thread-id="${id}"]`);
-  await thread.locator('.followup textarea').waitFor();
+  await page.locator(`.thread-marker[data-thread-id="${id}"], [data-anchor-thread="${id}"]`).first().click();
+  const thread = page.locator(`:is(.thread, .review-thread)[data-thread-id="${id}"]`);
+  const note = thread.locator('.followup textarea, .review-followup textarea');
+  const takeSelector = '.user-comment[data-kind="take"], [data-message-kind="take"]';
+  await note.waitFor();
   const samples = { submitToStdoutMs: [], postToInsertionMs: [], postToFrameMs: [], roundTripMs: [] };
   for (let i = 0; i < script.warmup + script.iterations; i++) {
-    const baseline = await thread.locator('.user-comment[data-kind="take"]').count();
+    const baseline = await thread.locator(takeSelector).count();
     // Arm DOM observation before the user action; no polling/sleep in timed intervals.
-    await page.evaluate(({ id, baseline }) => { window.__perfDomPromise = new Promise((resolve, reject) => {
-      const target = document.querySelector(`.thread[data-thread-id="${id}"]`);
+    await page.evaluate(({ id, baseline, takeSelector }) => { window.__perfDomPromise = new Promise((resolve, reject) => {
+      const target = document.querySelector(`:is(.thread, .review-thread)[data-thread-id="${id}"]`);
       let postStart;
       const observer = new MutationObserver(() => {
-        if (!postStart || target.querySelectorAll('.user-comment[data-kind="take"]').length <= baseline) return;
+        if (!postStart || target.querySelectorAll(takeSelector).length <= baseline) return;
         const insertion = performance.now();
         observer.disconnect();
         requestAnimationFrame(() => resolve({ insertionMs: insertion - postStart, frameMs: performance.now() - postStart }));
@@ -62,11 +64,11 @@ async function scenario(page, base, name, config, waitEvent) {
         const response = await fetch(`/api/threads/${encodeURIComponent(id)}/takes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: window.__perfResponse }) });
         if (!response.ok) { observer.disconnect(); reject(new Error(`take POST: ${response.status}`)); }
       };
-    }); }, { id, baseline });
+    }); }, { id, baseline, takeSelector });
     const receipt = waitEvent('reply.added', event => event.payload.threadId === id && event.payload.text === script.question);
-    await thread.locator('.followup textarea').fill(script.question);
+    await note.fill(script.question);
     const start = now();
-    await thread.locator('.followup .save').click();
+    await thread.getByRole('button', { name: 'Save', exact: true }).click();
     const received = await timeout(receipt, 'reply.added');
     await page.evaluate(response => { window.__perfResponse = response; window.__perfRespond(); }, script.response);
     const timing = await timeout(page.evaluate(() => window.__perfDomPromise), 'DOM take and frame');

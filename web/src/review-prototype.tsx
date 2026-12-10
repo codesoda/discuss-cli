@@ -11,7 +11,10 @@ export interface ReviewPrototypeHandle { jumpToThread(id: string): boolean }
 export interface ReviewPrototypeProps {
   ref?: Ref<ReviewPrototypeHandle>;
   files: readonly PrototypeFile[];
+  /** Advances when a stream reconciliation adopts a server snapshot. */
+  syncGeneration: number;
   activeFileId: string;
+  activeThreadId?: string;
   threads: readonly PrototypeThread[];
   inspect: boolean;
   onInspectChange(on: boolean): void;
@@ -59,15 +62,16 @@ function post(frame: HTMLIFrameElement | undefined, type: string, payload: Recor
 }
 
 export function ReviewPrototype(props: ReviewPrototypeProps) {
-  const { ref, files, activeFileId, threads, inspect, complete, onInspectChange } = props;
+  const { ref, files, syncGeneration, activeFileId, activeThreadId, threads, inspect, complete, onInspectChange } = props;
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const served = useRef(new Map<string, number>());
+  const requested = useRef(new Map<string, { version: number; src: string; settled: boolean; syncGeneration: number; attempt: number }>());
   const reported = useRef(new Map<string, string>());
   const pending = useRef(new Map<string, string>());
   const current = useRef(props);
   current.current = props;
   const [routes, setRoutes] = useState<Record<string, string>>({});
-  const [reloads, setReloads] = useState<Record<string, number>>({});
+  const [reloads, setReloads] = useState<Record<string, string>>({});
   const [selection, setSelection] = useState<PrototypeSelection | null>(null);
   const selectionRef = useRef<PrototypeSelection | null>(null);
   const [status, setStatus] = useState<PrototypeSelectionState>('ready');
@@ -90,10 +94,16 @@ export function ReviewPrototype(props: ReviewPrototypeProps) {
       const version = served.current.get(file.id);
       if (version !== undefined && version < file.sourceVersion) {
         if (selectionRef.current?.fileId === file.id) updateStatus('stale');
-        if (activeFileId === file.id) setReloads(old => ({ ...old, [file.id]: file.sourceVersion }));
+        if (activeFileId !== file.id) continue;
+        const previous = requested.current.get(file.id);
+        if (previous?.version === file.sourceVersion && (!previous.settled || previous.syncGeneration === syncGeneration)) continue;
+        const attempt = previous?.version === file.sourceVersion ? previous.attempt + 1 : 0;
+        const src = `/files/${encodeURIComponent(file.id)}?v=${file.sourceVersion}${attempt ? `&retry=${attempt}` : ''}`;
+        requested.current.set(file.id, { version: file.sourceVersion, src, settled: false, syncGeneration, attempt });
+        setReloads(old => ({ ...old, [file.id]: src }));
       }
     }
-  }, [files, activeFileId]);
+  }, [files, activeFileId, syncGeneration]);
   useEffect(() => {
     for (const [fileId, frame] of frames.current) {
       post(frame, 'discuss:set-inspect', { on: fileId === activeFileId && inspect && !complete });
@@ -102,6 +112,9 @@ export function ReviewPrototype(props: ReviewPrototypeProps) {
   useEffect(() => {
     for (const [fileId, frame] of frames.current) post(frame, 'discuss:resolve-anchors', { anchors: anchors(fileId) });
   }, [threads, activeFileId]);
+  useEffect(() => {
+    if (!complete) post(frames.current.get(activeFileId), 'discuss:focus-thread', { threadId: activeThreadId });
+  }, [activeFileId, activeThreadId, complete]);
   useEffect(() => {
     function receive(event: MessageEvent) {
       const entry = [...frames.current].find(([, frame]) => frame.contentWindow === event.source);
@@ -139,7 +152,7 @@ export function ReviewPrototype(props: ReviewPrototypeProps) {
         selectionRef.current = { ...selectionRef.current, sourceVersion: version };
         setSelection(selectionRef.current);
         updateStatus(message.found === true ? 'ready' : 'detached');
-      } else if (message.type === 'discuss:marker-clicked' && active && typeof message.threadId === 'string') {
+      } else if (message.type === 'discuss:marker-clicked' && active && !current.current.complete && typeof message.threadId === 'string') {
         if (current.current.threads.some(t => t.id === message.threadId && t.fileId === fileId)) current.current.onOpenThread(message.threadId);
       } else if (message.type === 'discuss:anchors-resolved') {
         if (!Array.isArray(message.detached) || !message.detached.every((id: unknown) => typeof id === 'string')) return;
@@ -175,10 +188,13 @@ export function ReviewPrototype(props: ReviewPrototypeProps) {
     {files.map(file => {
       const descriptor = describe(file);
       if (!descriptor) return null;
-      const src = !descriptor.live && reloads[file.id] !== undefined ? `/files/${encodeURIComponent(file.id)}?v=${reloads[file.id]}` : descriptor.src;
+      const src = !descriptor.live && reloads[file.id] !== undefined ? reloads[file.id] : descriptor.src;
       return <section key={file.id} className="review-prototype-pane" hidden={file.id !== activeFileId} aria-label={file.path}>
         {descriptor.live && <div className="review-prototype-route">Live route <code>{routes[file.id] || descriptor.src}</code></div>}
-        <iframe ref={node => { if (node) { frames.current.set(file.id, node); if (!served.current.has(file.id)) served.current.set(file.id, file.sourceVersion); } else frames.current.delete(file.id); }} className="prototype-frame" src={src} title={descriptor.title} sandbox={descriptor.sandbox} {...(descriptor.live ? { 'data-live-review': '' } : {})} />
+        <iframe ref={node => { if (node) { frames.current.set(file.id, node); if (!served.current.has(file.id)) served.current.set(file.id, file.sourceVersion); } else frames.current.delete(file.id); }} className="prototype-frame" src={src} onLoad={event => {
+          const request = requested.current.get(file.id);
+          if (request && event.currentTarget.src === new URL(request.src, location.href).href) request.settled = true;
+        }} title={descriptor.title} sandbox={descriptor.sandbox} {...(descriptor.live ? { 'data-live-review': '' } : {})} />
       </section>;
     })}
   </div>;

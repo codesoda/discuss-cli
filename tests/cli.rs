@@ -737,11 +737,11 @@ fn cli_demo_serves_bundled_session_with_normal_stdout_semantics() {
     assert_eq!(started["payload"]["files_count"], 6);
     assert_endpoint_contract(&started["payload"], &base_url);
 
-    // Bundled page: sidebar shell plus the seeded agent threads.
+    // The root serves the bundled page with the seeded agent threads.
     let page = http_request_url(&base_url, "GET", None);
     assert!(page.starts_with("HTTP/1.1 200"), "{}", &page[..60]);
-    assert!(page.contains("id=\"file-sidebar\""));
-    assert!(page.contains("file-sidebar-toggle"));
+    assert!(page.contains("id=\"root\""));
+    assert!(page.contains("window.__DISCUSS_INITIAL_STATE__"));
     for seeded in ["\"a-1\"", "\"a-2\"", "\"a-3\"", "\"a-4\""] {
         assert!(page.contains(seeded), "page should seed thread {seeded}");
     }

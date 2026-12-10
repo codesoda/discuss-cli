@@ -43,7 +43,9 @@ async function started(child, errors) {
 
 function scenarioUrl(url) {
   const parsed = loopback(url);
-  parsed.searchParams.set('ui', 'next');
+  assert.equal(parsed.pathname, '/');
+  assert.equal(parsed.search, '');
+  assert.equal(parsed.hash, '');
   return parsed.href;
 }
 
@@ -56,15 +58,14 @@ async function state(origin) {
 async function scenario(page, url, id) {
   const response = await page.goto(scenarioUrl(url));
   assert.equal(response.status(), 200);
-  assert.equal(new URL(page.url()).searchParams.get('ui'), 'next');
+  assert.equal(page.url(), scenarioUrl(url));
   const select = page.getByRole('combobox', { name: 'Demo scenario' });
   await select.waitFor();
   assert.equal(await select.locator('option').count(), 3);
   assert.equal(await select.locator('option:checked').getAttribute('data-demo-scenario'), id);
   assert.deepEqual(await select.locator('option').allTextContents(), ['Feature tour', 'Example PR', 'Local app']);
   for (const option of await select.locator('option').evaluateAll(options => options.map(node => node.value))) {
-    assert.equal(new URL(option).searchParams.get('ui'), 'next');
-    loopback(option);
+    assert.equal(option, scenarioUrl(option));
   }
   return select;
 }
@@ -90,7 +91,7 @@ async function chooseFile(page, filePath, phone) {
   await page.waitForFunction(name => document.querySelector('.review-current-file')?.title === name, filePath);
 }
 
-test('offline demo preview covers tour, local app, and explicit PR simulation at desktop and phone widths', { timeout: 90000 }, async () => {
+test('offline demo covers tour, local app, and explicit PR simulation at desktop and phone widths', { timeout: 90000 }, async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'discuss-pr-demo-preview-'));
   let child, browser, exited;
   let stderr = '';
@@ -133,9 +134,6 @@ test('offline demo preview covers tour, local app, and explicit PR simulation at
       page.on('pageerror', error => errors.push(error.message));
       page.on('request', request => requests.push(request.url()));
       try {
-        // The default route remains legacy; only the query opts into preview.
-        const legacy = await (await fetch(tour)).text();
-        assert.ok(legacy.includes('id="workspace-grid"'), 'the default URL still serves the legacy layout');
         await scenario(page, tour.href, 'tour');
         assert.ok(await page.getByRole('main', { name: 'Document' }).isVisible());
         for (const size of phone ? [320, 768, 390] : [1440]) {
@@ -185,6 +183,17 @@ test('offline demo preview covers tour, local app, and explicit PR simulation at
         assert.ok(prState.threads.some(thread => thread.id === 'gh-review-thread-900003'));
         const firstDiff = prState.prSession.files.find(file => file.path === 'docs/operations/retry-runbook.md');
         await chooseFile(page, firstDiff.path, phone);
+        if (!phone) {
+          const fileTree = page.getByRole('navigation', { name: 'Files' });
+          const nested = fileTree.locator('ul ul > li:last-child > button').filter({ hasText: 'retry-runbook.md' });
+          const guide = row => ({ height: row.getBoundingClientRect().height, guide: parseFloat(getComputedStyle(row, '::before').height) });
+          const initial = await nested.evaluate(guide);
+          assert.ok(initial.guide > 0 && Math.abs(initial.height / 2 - initial.guide) < 1);
+          await nested.evaluate(row => { row.style.minHeight = '52px'; });
+          const larger = await nested.evaluate(guide);
+          assert.ok(larger.height > initial.height && Math.abs(larger.height / 2 - larger.guide) < 1);
+          await nested.evaluate(row => { row.style.removeProperty('min-height'); });
+        }
         const viewed = page.getByRole('checkbox', { name: /viewed/i });
         if (phone) {
           // The prior browser's viewed mark is stored on the server.

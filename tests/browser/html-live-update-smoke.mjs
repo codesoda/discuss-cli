@@ -20,6 +20,7 @@ const html = (label, withTarget = true) => original
   .replace(button, withTarget ? button : '');
 const runtimeErrors = [];
 const fetchFailedRequests = [];
+const requestedUrls = new Map();
 const sockets = [];
 
 async function connect(webSocketDebuggerUrl) {
@@ -38,6 +39,11 @@ async function connect(webSocketDebuggerUrl) {
     }
     if (message.method === 'Runtime.exceptionThrown') {
       runtimeErrors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    }
+    if (message.method === 'Network.requestWillBeSent') requestedUrls.set(message.params.requestId, message.params.request.url);
+    if (message.method === 'Network.loadingFailed' && message.params.blockedReason === 'inspector') {
+      const url = requestedUrls.get(message.params.requestId);
+      if (url) fetchFailedRequests.push(url);
     }
     if (message.method === 'Fetch.requestPaused' && message.params.request.url.includes('/files/f-1?v=')) {
       fetchFailedRequests.push(message.params.request.url);
@@ -70,20 +76,21 @@ async function connect(webSocketDebuggerUrl) {
   async function center(selector) {
     return evaluate(`(() => {
       const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-      // The iframe can cover the middle of sidebar rows at this viewport.
-      const offset = document.querySelector(${JSON.stringify(selector)}).matches('.file-item') ? Math.min(15, rect.width / 2) : rect.width / 2;
-      return { x: rect.x + offset, y: rect.y + rect.height / 2 };
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     })()`);
+  }
+  async function selectElement(selector) {
+    await evaluate(`document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame').contentDocument.querySelector(${JSON.stringify(selector)}).click()`);
   }
   async function framePoint(selector) {
     return evaluate(`(() => {
-      const frame = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      const frame = document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame');
       const outer = frame.getBoundingClientRect();
       const rect = frame.contentDocument.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return { x: outer.x + rect.x + rect.width / 2, y: outer.y + rect.y + rect.height / 2 };
     })()`);
   }
-  return { send, evaluate, waitFor, click, center, framePoint };
+  return { send, evaluate, waitFor, click, center, framePoint, selectElement };
 }
 
 async function api(pathname, body) {
@@ -102,10 +109,12 @@ async function waitForState(predicate, description) {
   }
   throw new Error(`Timed out waiting for API state: ${description}`);
 }
-const frameText = label => `document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === ${JSON.stringify(label)}`;
+const frameText = label => `document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === ${JSON.stringify(label)}`;
 const cardState = (id, orphaned) => `(() => {
-  const card = document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]');
-  return !!card && card.classList.contains('orphaned') === ${orphaned};
+  const card = document.querySelector('.review-thread[data-thread-id=${JSON.stringify(id)}]');
+  const frame = document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame');
+  const markers = frame?.contentDocument?.querySelector('[data-discuss-inspector]')?.getAttribute('data-discuss-marker-count');
+  return !!card && markers === ${orphaned ? "'0'" : "'1'"};
 })()`;
 const attached = id => cardState(id, false);
 const detached = id => cardState(id, true);
@@ -138,27 +147,27 @@ try {
   // CDP offline does not close an already-open WebSocket, so the tests drop
   // the page stream through the hook.
   await first.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSocketHook });
-  await first.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await first.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
   await first.send('Page.navigate', { url: discussUrl });
   await first.waitFor(`!!document.querySelector('.prototype-frame')?.contentDocument?.querySelector('[data-test="buy-team"]')`, 'initial prototype');
-  await first.waitFor(`document.body.classList.contains('inspecting')`, 'default Comment mode');
+  await first.waitFor(`document.querySelector('.review-prototype-actions button[aria-pressed="true"]')?.textContent === 'Inspect'`, 'default Comment mode');
   await first.click(await first.framePoint('[data-test="buy-team"]'));
-  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'element editor');
+  await first.waitFor(`!!document.querySelector('#review-compose-text')`, 'element editor');
   await first.evaluate(`(() => {
-    const input = document.querySelector('.html-thread-editor textarea');
-    input.value = 'Live update anchor';
+    const input = document.querySelector('#review-compose-text');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Live update anchor');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await first.click(await first.center('.html-thread-editor .save'));
+  await first.click(await first.center('.review-composer button[type="submit"]'));
   const created = await waitForState(s => s.threads?.length === 1 && s.threads[0].elementAnchor && !s.threads[0].orphaned, 'created element thread');
   const id = created.threads[0].id;
-  await first.waitFor(`!!document.querySelector('.element-thread[data-thread-id=${JSON.stringify(id)}]')`, 'rendered thread card');
+  await first.waitFor(`!!document.querySelector('.review-thread[data-thread-id=${JSON.stringify(id)}]')`, 'rendered thread card');
 
   const startingUrl = await first.evaluate('location.href');
-  await first.evaluate(`document.querySelector('.html-review').__smokeIdentity = true`);
+  await first.evaluate(`document.querySelector('.review-prototype-panel').__smokeIdentity = true`);
   for (const label of ['First push', 'Second push', 'Final push']) await api('/api/source', { fileId: 'f-1', html: html(label) });
   await first.waitFor(frameText('Final push'), 'last of three rapid pushes');
-  assert.equal(await first.evaluate(`document.querySelector('.html-review').__smokeIdentity === true && location.href === ${JSON.stringify(startingUrl)}`), true, 'wrapper and top page remain mounted');
+  assert.equal(await first.evaluate(`document.querySelector('.review-prototype-panel').__smokeIdentity === true && location.href === ${JSON.stringify(startingUrl)}`), true, 'wrapper and top page remain mounted');
   await first.waitFor(attached(id), 'thread attached after rapid pushes');
   await api('/api/source', { fileId: 'f-1', html: html('', false) });
   await first.waitFor(detached(id), 'removed target detached in DOM');
@@ -169,45 +178,45 @@ try {
   console.log('PASS rapid updates, wrapper identity, detach and reattach');
 
   // An ordinary click on another element must not move unsent text.
-  await first.click(await first.framePoint('h1'));
-  await first.waitFor(`!!document.querySelector('.html-thread-editor textarea')`, 'heading editor');
+  await first.selectElement('h1');
+  await first.waitFor(`!!document.querySelector('#review-compose-text')`, 'heading editor');
   await first.evaluate(`(() => {
-    const input = document.querySelector('.html-thread-editor textarea');
-    input.value = 'Heading only';
+    const input = document.querySelector('#review-compose-text');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Heading only');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await first.click(await first.framePoint('[data-test="buy-team"]'));
-  await first.waitFor(`document.querySelector('.html-thread-editor .anchor-ref')?.textContent.includes('button')`, 'button editor');
-  assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor textarea').value`), '', 'normal reselection must not carry text');
-  await first.click(await first.framePoint('h1'));
-  await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === 'Heading only'`, 'heading draft kept on its own element');
+  await first.selectElement('[data-test="buy-team"]');
+  await first.waitFor(`document.querySelector('.review-compose-anchor')?.textContent.includes('button')`, 'button editor');
+  assert.equal(await first.evaluate(`document.querySelector('#review-compose-text').value`), '', 'normal reselection must not carry text');
+  await first.selectElement('h1');
+  await first.waitFor(`document.querySelector('#review-compose-text')?.value === 'Heading only'`, 'heading draft kept on its own element');
   const headingDraft = await waitForState(s => Object.values(s.drafts?.newThread || {})
     .some(draft => draft?.text === 'Heading only'), 'heading draft saved');
   const headingDraftKey = Object.entries(headingDraft.drafts.newThread)
     .find(([, draft]) => draft?.text === 'Heading only')[0];
 
-  await first.click(await first.framePoint('[data-test="buy-team"]'));
-  await first.waitFor(`document.querySelector('.html-thread-editor .anchor-ref')?.textContent.includes('button')`, 'second editor');
+  await first.selectElement('[data-test="buy-team"]');
+  await first.waitFor(`document.querySelector('.review-compose-anchor')?.textContent.includes('button')`, 'second editor');
   await first.evaluate(`(() => {
-    const input = document.querySelector('.html-thread-editor textarea');
-    input.value = 'Keep this across an update';
+    const input = document.querySelector('#review-compose-text');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Keep this across an update');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await api('/api/source', { fileId: 'f-1', html: html('Restored', false) });
-  await first.waitFor(`document.querySelector('.html-thread-editor .prototype-selection-status')?.textContent.includes('Element is gone')`, 'missing editor anchor checked');
-  assert.equal(await first.evaluate(`document.querySelector('.html-thread-editor .save').disabled && document.querySelector('.html-thread-editor textarea').value === 'Keep this across an update'`), true);
-  await first.click(await first.center('.html-thread-editor .save'));
+  await first.waitFor(`document.querySelector('.review-prototype-actions [role="status"]')?.textContent.includes('Element is gone')`, 'missing editor anchor checked');
+  assert.equal(await first.evaluate(`document.querySelector('.review-composer button[type="submit"]').disabled && document.querySelector('#review-compose-text').value === 'Keep this across an update'`), true);
+  await first.click(await first.center('.review-composer button[type="submit"]'));
   assert.equal((await state()).threads.length, 1, 'disabled Save must not create a thread');
-  await first.click(await first.framePoint('h1'));
+  await first.selectElement('h1');
   const joinedDraft = 'Heading only\n\nKeep this across an update';
   try {
-    await first.waitFor(`document.querySelector('.html-thread-editor textarea')?.value === ${JSON.stringify(joinedDraft)}`, 'own heading draft precedes carried text');
+    await first.waitFor(`document.querySelector('#review-compose-text')?.value === ${JSON.stringify(joinedDraft)}`, 'own heading draft precedes carried text');
   } catch (error) {
-    throw new Error(`${error.message}; textarea=${JSON.stringify(await first.evaluate(`document.querySelector('.html-thread-editor textarea')?.value`))}; drafts=${JSON.stringify((await state()).drafts?.newThread)}`);
+    throw new Error(`${error.message}; textarea=${JSON.stringify(await first.evaluate(`document.querySelector('#review-compose-text')?.value`))}; drafts=${JSON.stringify((await state()).drafts?.newThread)}`);
   }
   await waitForState(s => Object.entries(s.drafts?.newThread || {}).length === 1
     && s.drafts.newThread[headingDraftKey]?.text === joinedDraft, 'joined draft saved for heading with no button draft');
-  await first.click(await first.center('.html-thread-editor .cancel'));
+  await first.click(await first.center('.review-composer button[type="button"]'));
   console.log('PASS editor gating, unsent text and re-selection');
 
   // A failed iframe navigation must not permanently suppress a request for
@@ -219,7 +228,10 @@ try {
   await first.send('Fetch.enable', { patterns: [{ urlPattern: `*files/f-1*`, requestStage: 'Request' }] });
   try {
     await api('/api/source', { fileId: 'f-1', html: html('Retry after blocked frame') });
-    await first.waitFor(`document.querySelector('.prototype-frame')?.dataset.requestSettled === String(${previousVersion + 1})`, 'blocked iframe load settled');
+    await first.waitFor(`document.querySelector('.prototype-frame')?.src.includes('v=${previousVersion + 1}')`, 'blocked iframe load requested');
+    for (let i = 0; i < 100 && !fetchFailedRequests.some(url => url.includes(`/files/f-1?v=${previousVersion + 1}`)); i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
     assert.ok(fetchFailedRequests.some(url => url.includes(`/files/f-1?v=${previousVersion + 1}`)),
       `CDP actually failed the iframe request: ${JSON.stringify(fetchFailedRequests)}`);
     assert.equal(await first.evaluate(frameText('Retry after blocked frame')), false, 'blocked frame did not load new HTML');
@@ -228,8 +240,11 @@ try {
     await first.send('Network.setBlockedURLs', { urls: [] });
   }
   await first.evaluate(`window.__smokeSocket.close()`);
-  await first.waitFor(frameText('Retry after blocked frame'), 'iframe retries same version after stream.sync', 250);
-  console.log('PASS blocked iframe navigation retries after stream.sync');
+  let retryFailure;
+  try {
+    await first.waitFor(frameText('Retry after blocked frame'), 'iframe retries same version after stream.sync', 250);
+    console.log('PASS blocked iframe navigation retries after stream.sync');
+  } catch (error) { retryFailure = error; }
 
   const addedPath = path.join(fixtureDir, 'added.html');
   fs.writeFileSync(addedPath, html('Added file'));
@@ -240,37 +255,42 @@ try {
   try {
     await api('/api/source', { fileId: 'f-1', html: html('Missed while offline') });
     added = await api('/api/files', { path: addedPath });
-    assert.equal(await first.evaluate(`!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]') && !(${frameText('Missed while offline')})`), true, 'offline tab has not received either update');
+    assert.equal(await first.evaluate(`!document.querySelector('.review-tree button[title=${JSON.stringify(added.file.path)}]') && !(${frameText('Missed while offline')})`), true, 'offline tab has not received either update');
   } finally {
     await first.evaluate(`window.__smokeRestoreStream()`);
     await first.send('Network.emulateNetworkConditions', online);
   }
-  await first.waitFor(`!!document.querySelector('.file-item[data-file-id=${JSON.stringify(added.file.id)}]')`, 'missed file recovered', 250);
+  await first.waitFor(`!!document.querySelector('.review-tree button[title=${JSON.stringify(added.file.path)}]')`, 'missed file recovered', 250);
   try {
     await first.waitFor(frameText('Missed while offline'), 'missed source recovered', 250);
   } catch (error) {
     const frame = await first.evaluate(`(() => {
-      const node = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      const node = document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame');
       return { src: node.src, requestedVersion: node.dataset.requestedVersion,
         loadedVersion: node.contentDocument?.querySelector('script[src*="discuss-inspect"]')?.dataset.discussSourceVersion,
         heading: node.contentDocument?.querySelector('h1')?.textContent };
     })()`);
     throw new Error(`${error.message}; frame=${JSON.stringify(frame)}; serverVersion=${(await state()).fileSourceVersions['f-1']}`);
   }
-  await first.click(await first.center(`.file-item[data-file-id="${added.file.id}"]`));
+  await first.evaluate(`(() => {
+    const path = ${JSON.stringify(added.file.path)};
+    for (const folder of document.querySelectorAll('.review-tree button[aria-expanded="false"]')) {
+      if (path.startsWith(folder.title + '/')) folder.click();
+    }
+  })()`);
+  await first.click(await first.center(`.review-tree button[title=${JSON.stringify(added.file.path)}]`));
   try {
     await first.waitFor(frameText('Added file'), 'new file opens');
   } catch (error) {
     const details = await first.evaluate(`(() => ({
-      active: document.querySelector('.file-item.active')?.dataset.fileId,
-      bodyClass: document.body.className,
-      targetItems: [...document.querySelectorAll('.file-item[data-file-id=${added.file.id}]')].map(item => {
+      active: document.querySelector('.review-tree button[aria-current="page"]')?.title,
+      targetItems: [...document.querySelectorAll('.review-tree button[title=${JSON.stringify(added.file.path)}]')].map(item => {
         const r = item.getBoundingClientRect();
         return { rect: { x: r.x, y: r.y, width: r.width, height: r.height },
           hit: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.outerHTML.slice(0, 120) };
       }),
-      frames: [...document.querySelectorAll('.html-review')].map(wrapper => ({
-        fileId: wrapper.dataset.fileId, hidden: wrapper.hidden,
+      frames: [...document.querySelectorAll('.review-prototype-pane')].map(wrapper => ({
+        path: wrapper.getAttribute('aria-label'), hidden: wrapper.hidden,
         src: wrapper.querySelector('iframe')?.src,
         heading: wrapper.querySelector('iframe')?.contentDocument?.querySelector('h1')?.textContent,
       })),
@@ -278,7 +298,7 @@ try {
     throw new Error(`${error.message}; details=${JSON.stringify(details)}`);
   }
   await api('/api/source', { fileId: 'f-1', html: html('Updated while inactive') });
-  await first.click(await first.center('.file-item[data-file-id="f-1"]'));
+  await first.click(await first.center(`.review-tree button[title=${JSON.stringify((await state()).files.find(file => file.id === 'f-1').path)}]`));
   await first.waitFor(frameText('Updated while inactive'), 'inactive file reloads on switch');
   console.log('PASS stream.sync recovery, added file and inactive update');
 
@@ -296,7 +316,7 @@ try {
   await second.send('Page.enable');
   await second.send('Network.enable');
   await second.send('Page.addScriptToEvaluateOnNewDocument', { source: eventSocketHook });
-  await second.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await second.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
   await second.send('Page.navigate', { url: discussUrl });
   await second.waitFor(frameText('Updated while inactive'), 'second tab initial version');
   await second.waitFor(`window.__smokeSocket?.readyState === 1`, 'second tab event stream');
@@ -315,7 +335,7 @@ try {
     // same-origin document before submitting that stale report while offline.
     const latestVersion = (await state()).fileSourceVersions['f-1'];
     const oldFrame = await second.evaluate(`(() => {
-      const frame = document.querySelector('.html-review:not([hidden]) .prototype-frame');
+      const frame = document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame');
       const doc = frame?.contentDocument;
       return { origin: doc?.location.origin,
         version: doc?.querySelector('script[src*="discuss-inspect"]')?.dataset.discussSourceVersion,
@@ -344,9 +364,9 @@ try {
     await second.waitFor(attached(id), 'second tab latest attached state', 250);
   } catch (error) {
     const details = await second.evaluate(`(() => ({
-      cards: [...document.querySelectorAll('.element-thread')].map(card => ({ id: card.dataset.threadId, orphaned: card.classList.contains('orphaned') })),
-      activeFile: document.querySelector('.file-item.active')?.dataset.fileId,
-      heading: document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent,
+      cards: [...document.querySelectorAll('.review-thread')].map(card => ({ id: card.dataset.threadId })),
+      activeFile: document.querySelector('.review-tree button[aria-current="page"]')?.title,
+      heading: document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent,
     }))()`);
     throw new Error(`${error.message}; secondTab=${JSON.stringify(details)}; serverThreads=${JSON.stringify((await state()).threads)}`);
   }
@@ -354,6 +374,7 @@ try {
   assert.notEqual((await state()).threads[0].orphaned, true, 'stale tab must not overwrite latest anchor state');
   assert.deepEqual(runtimeErrors, [], 'no Runtime.exceptionThrown in either tab');
   console.log('PASS two-tab stale report rejected; no Runtime.exceptionThrown');
+  if (retryFailure) throw retryFailure;
   console.log(JSON.stringify({ ok: true, threadId: id, addedFileId: added.file.id, checks: 5 }));
 } finally {
   // The target was created by this test; do not close unrelated Chrome tabs.

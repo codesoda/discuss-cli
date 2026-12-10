@@ -56,11 +56,7 @@ jobs:
           npm ci --prefix web
           npm --prefix web run check:siteplane
           npm --prefix web run check:drift
-          node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs web/tests/review-pr-state.test.mjs web/tests/review-pr-publication.test.mjs
-
-      - name: browser helper regressions
-        if: runner.os == 'Linux'
-        run: node --test tests/browser/block-editing.mjs tests/browser/prefs-helper.mjs tests/browser/thread-selection-quotes.mjs tests/browser/proposal-review.mjs tests/browser/thread-activity.mjs
+          node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs web/tests/review-pr-state.test.mjs web/tests/review-pr-publication.test.mjs web/tests/review-activity.test.mjs web/tests/review-thread-selection.test.mjs
 
       - uses: actions/cache@v4
         if: runner.os == 'Linux'
@@ -68,16 +64,15 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-linux-${{ hashFiles('evals/performance/package-lock.json') }}
 
-      - name: file tree and diff marker browser regressions
+      - name: install browser test dependencies
         if: runner.os == 'Linux'
         run: |
           npm ci --prefix evals/performance
           evals/performance/node_modules/.bin/playwright install --with-deps chromium
-          PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test tests/browser/file-tree-guides.mjs tests/browser/thread-selection-quotes-e2e.mjs
 
-      - name: review UI preview browser regressions
+      - name: review UI browser regressions
         if: runner.os == 'Linux'
-        run: PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test web/tests/markdown-anchors.test.mjs web/tests/review-diff.test.mjs web/tests/review-image.test.mjs web/tests/review-voice.test.mjs tests/browser/review-ui-assets.mjs tests/browser/review-pr-demo-preview.mjs
+        run: PLAYWRIGHT_MODULE="$PWD/evals/performance/node_modules/playwright/index.mjs" node --test web/tests/markdown-anchors.test.mjs web/tests/review-diff.test.mjs web/tests/review-image.test.mjs web/tests/review-voice.test.mjs tests/browser/review-ui-assets.mjs tests/browser/review-pr-demo-preview.mjs tests/browser/review-editing-recovery.mjs
 
       - name: shared review UI browser regressions (loopback)
         if: runner.os == 'Linux'
