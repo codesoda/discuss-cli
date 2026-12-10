@@ -2089,6 +2089,10 @@
     font-weight: 500;
   }
   .followup button.resolve:hover { background: var(--ok-bg-hover); }
+  .followup button:disabled { opacity: 0.5; cursor: default; }
+  .followup .actions { flex-wrap: wrap; }
+  .followup .actions button { white-space: nowrap; }
+  .followup button kbd { font: inherit; font-size: 11px; opacity: 0.75; margin-left: 4px; }
   .enter-to-send { display: flex; align-items: center; gap: 3px; margin-left: auto; cursor: pointer; font-size: 11px; color: var(--muted); user-select: none; }
   .enter-to-send input { margin: 0; cursor: pointer; }
   .mutation-error {
@@ -5719,9 +5723,20 @@
 
   // ---------- Send-shortcut setting ----------
   function isCmdEnterRequired() { return window.discussReadPref('cmdEnterToSend', true) !== false; }
+  const SHORTCUT_MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '\u2318' : 'Ctrl+';
+  const RESOLVE_SHORTCUT = SHORTCUT_MOD + '\u21e7\u21a9';
+  function sendShortcutLabel() { return (isCmdEnterRequired() ? SHORTCUT_MOD : '') + '\u21a9'; }
+  function followupActionButtonsHtml() {
+    return `<button class="primary save" disabled>Save <kbd>${sendShortcutLabel()}</kbd></button>
+            <button class="resolve" title="Resolve this point (${RESOLVE_SHORTCUT}). If the textarea has content, it becomes the decision. Leave blank to resolve without a reason.">Resolve \u2713 <kbd>${RESOLVE_SHORTCUT}</kbd></button>`;
+  }
+  function isResolveShortcut(e) {
+    return e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey;
+  }
   function setCmdEnterRequired(v) {
     window.discussWritePref('cmdEnterToSend', v);
     document.querySelectorAll('.enter-to-send input').forEach(cb => cb.checked = v);
+    document.querySelectorAll('.followup .save kbd').forEach(k => k.textContent = sendShortcutLabel());
   }
   function enterSendCheckboxHtml() {
     return `<label class="enter-to-send"><input type="checkbox" ${isCmdEnterRequired() ? 'checked' : ''}> ⌘ Enter to send</label>`;
@@ -5792,8 +5807,7 @@
         <div class="followup">
           <textarea placeholder="Add follow-up note — or leave blank and press Resolve to close this point…"></textarea>
           <div class="actions">
-            <button class="primary save">Save</button>
-            <button class="resolve" title="Resolve this point. If the textarea has content, it becomes the decision. Leave blank to resolve without a reason.">Resolve ✓</button>
+            ${followupActionButtonsHtml()}
             <button class="clear">Clear</button>
             ${enterSendCheckboxHtml()}
           </div>
@@ -5864,8 +5878,7 @@
         <div class="followup">
           <textarea placeholder="Add note — or leave blank and press Resolve to close this point…"></textarea>
           <div class="actions">
-            <button class="primary save">Save</button>
-            <button class="resolve" title="Resolve this point. If the textarea has content, it becomes the decision. Leave blank to resolve without a reason.">Resolve ✓</button>
+            ${followupActionButtonsHtml()}
             <button class="clear">Clear</button>
             ${enterSendCheckboxHtml()}
           </div>
@@ -6133,6 +6146,7 @@
     const resolveBtn = threadEl.querySelector('.followup .resolve');
 
     function syncClearVisibility() {
+      saveBtn.disabled = reviewComplete || !ta.value.trim();
       if (!clearBtn) return;
       clearBtn.classList.toggle('hidden', !ta.value.length);
     }
@@ -6292,6 +6306,11 @@
     });
     ta.addEventListener('blur', () => renderMarkers());
     ta.addEventListener('keydown', (e) => {
+      if (isResolveShortcut(e)) {
+        e.preventDefault();
+        if (resolveBtn && !resolveBtn.disabled) resolve();
+        return;
+      }
       if (shouldSendOnKey(e)) { e.preventDefault(); save(); }
     });
     wireEnterSendCheckbox(followup);
