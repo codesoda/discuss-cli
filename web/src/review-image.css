@@ -1,0 +1,81 @@
+.image-review.review-image-enabled {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  cursor: crosshair;
+}
+.image-review.review-image-enabled > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  touch-action: pan-x pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.image-review.review-image-enabled.review-image-region-armed > img {
+  touch-action: pinch-zoom;
+}
+.image-review.review-image-enabled > .pin-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.image-review.review-image-enabled .image-region {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent, #2563eb);
+  background: var(--accent-range, rgba(37, 99, 235, .15));
+  pointer-events: none;
+  z-index: 2;
+}
+.image-review.review-image-enabled .image-region.preview { border-style: dashed; }
+.image-review.review-image-enabled .image-pin-marker {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--card, white);
+  border-radius: 50% 50% 50% 8px;
+  background: var(--marker-pink, #be185d);
+  color: var(--card, white);
+  box-shadow: 0 0 0 1px var(--line-strong, #555), 0 2px 6px rgba(0, 0, 0, .24);
+  font: 700 11px/1 var(--mono, monospace);
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 4;
+}
+.image-review.review-image-enabled .image-pin-marker:hover { transform: translate(-50%, -50%) scale(1.12); }
+.image-review.review-image-enabled .image-pin-marker.active {
+  transform: translate(-50%, -50%) scale(1.18);
+  box-shadow: 0 0 0 3px var(--accent, #2563eb), 0 2px 8px rgba(0, 0, 0, .28);
+}
+.review-image-actions { display: flex; gap: 8px; margin: 0 0 8px; }
+.review-image-actions[hidden] { display: none; }
+.review-image-actions button {
+  border: 1px solid var(--line-strong, #888);
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: var(--card, white);
+  color: var(--ink, #222);
+  cursor: pointer;
+}
+.review-image-actions button[aria-pressed="true"] { outline: 2px solid var(--accent, #2563eb); }
+.review-image-hint {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  z-index: 5;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong, #888);
+  background: var(--card, white);
+  color: var(--ink, #222);
+  font: 12px/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
+.review-image-hint[hidden] { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .review-image-actions { display: none; }
+}

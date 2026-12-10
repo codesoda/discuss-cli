@@ -19,7 +19,7 @@ use crate::update::{self, VersionStatus};
 use crate::{render, template};
 
 use super::app_state::AppState;
-use super::response::{api_error_response, javascript_response};
+use super::response::{api_error_response, attachment_disposition, javascript_response};
 use super::{
     ASSET_CACHE_CONTROL, SSE_HEARTBEAT_INTERVAL, cross_origin_error, request_origin_allowed,
 };
@@ -46,6 +46,9 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
     seed["voiceNotesEnabled"] = serde_json::json!(app_state.voice_notes_enabled());
     if app_state.is_shared() {
         seed["sharedSession"] = serde_json::json!(true);
+    }
+    if app_state.is_live() {
+        seed["liveSession"] = serde_json::json!(true);
     }
     let initial_state_json = serde_json::to_string(&seed)
         .map_err(|error| format!("failed to serialize initial state: {error}"))?;
@@ -84,17 +87,12 @@ fn render_root_page(app_state: &AppState) -> std::result::Result<String, String>
         )
     };
 
-    let page = template::render_page(
+    Ok(template::render_page(
         &first_file_html,
         &initial_state_json,
         &rendered_files_json,
         prefs_json.as_deref(),
-    );
-    Ok(if app_state.is_offline_demo() {
-        template::without_external_prism_assets(page)
-    } else {
-        page
-    })
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -185,6 +183,76 @@ pub(super) async fn get_api_file_raw(
         .header("x-content-type-options", "nosniff")
         .body(Body::from(bytes.clone()))
         .expect("valid raw-file response")
+}
+
+/// Serves a file's current content as a download under its own name: the
+/// text shown for review, including block edits and agent source updates, or
+/// an image's original bytes.
+pub(super) async fn get_api_file_download(
+    AxumState(app_state): AxumState<AppState>,
+    Path(file_id): Path<String>,
+) -> Response {
+    let file_id = FileId(file_id);
+    if app_state.is_live() {
+        return api_error_response(
+            StatusCode::NOT_FOUND,
+            "not_downloadable",
+            "a live website session has no file content to download",
+        );
+    }
+    let Some(file) = app_state.file(&file_id) else {
+        return api_error_response(
+            StatusCode::NOT_FOUND,
+            "unknown_file",
+            format!("file not found: {}", file_id.0),
+        );
+    };
+    let (body, content_type) = match file.kind {
+        FileKind::Image => match app_state.raw_file(&file_id) {
+            Some((bytes, mime)) => (bytes.clone(), *mime),
+            None => {
+                return api_error_response(
+                    StatusCode::NOT_FOUND,
+                    "unknown_file",
+                    format!("image bytes not found: {}", file_id.0),
+                );
+            }
+        },
+        FileKind::Markdown => (file.content.into_bytes(), "text/markdown; charset=utf-8"),
+        FileKind::Diff => (file.content.into_bytes(), "text/x-diff; charset=utf-8"),
+        FileKind::Html => (file.content.into_bytes(), "text/html; charset=utf-8"),
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(
+            header::CONTENT_DISPOSITION,
+            attachment_disposition(&download_filename(&file.path, file.kind)),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("content-security-policy", "sandbox")
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from(body))
+        .expect("valid download response")
+}
+
+/// The name a downloaded file is saved under: the path's last segment. Piped
+/// input becomes `stdin.md`, and a diff pane, which is named after the file it
+/// changes, gets `.diff` added so the copy is not mistaken for that file.
+fn download_filename(path: &str, kind: FileKind) -> String {
+    let base = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let base = match base {
+        "" => "file",
+        "<stdin>" => "stdin.md",
+        base => base,
+    };
+    let lower = base.to_ascii_lowercase();
+    if kind == FileKind::Diff && !lower.ends_with(".diff") && !lower.ends_with(".patch") {
+        format!("{base}.diff")
+    } else {
+        base.to_string()
+    }
 }
 
 pub(super) async fn get_api_state(AxumState(app_state): AxumState<AppState>) -> Response {

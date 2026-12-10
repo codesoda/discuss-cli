@@ -1,0 +1,90 @@
+/* Parent: import this stylesheet and call prepareReviewDiff before mounting
+   anchor controls. Heading buttons use [data-anchor-comment]; the heading
+   itself is not a click target. Keep hunk controls on .pre-wrap, outside pre. */
+.review-document .review-diff {
+  --review-diff-header: #f6f8fa;
+  --review-diff-hunk: #ddf4ff;
+  --review-diff-hunk-ink: #0550ae;
+  --review-diff-add: #dafbe1;
+  --review-diff-add-ink: #116329;
+  --review-diff-delete: #ffebe9;
+  --review-diff-delete-ink: #82071e;
+  min-inline-size: 0;
+}
+[data-theme='dark'] .review-document .review-diff {
+  --review-diff-header: #161b22;
+  --review-diff-hunk: #121d2f;
+  --review-diff-hunk-ink: #a5d6ff;
+  --review-diff-add: #12261e;
+  --review-diff-add-ink: #7ee787;
+  --review-diff-delete: #2d1519;
+  --review-diff-delete-ink: #ffa198;
+}
+.review-document .review-diff-file-heading {
+  position: sticky;
+  inset-block-start: calc(var(--review-header-height, 48px) + var(--review-demo-height, 0px));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--review-line);
+  border-radius: 6px 6px 0 0;
+  background: var(--review-diff-header);
+  font: 600 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+.review-document .review-diff-file-heading:hover { background: var(--review-diff-header); }
+.review-document .review-diff-file-heading > code { background: transparent; padding: 0; }
+.review-document .review-diff-stats {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.review-document .review-diff-additions { color: var(--review-diff-add-ink); }
+.review-document .review-diff-deletions { color: var(--review-diff-delete-ink); }
+.review-document .review-diff-status { color: var(--review-muted); font: 500 11px/1.5 system-ui, sans-serif; }
+.review-document .review-diff-file-heading > .review-anchor-actions {
+  position: static;
+  order: 1;
+  flex: none;
+}
+.review-document .review-diff-file-action { flex: none; }
+.review-document .review-diff-file-action:empty { display: none; }
+.review-document .review-diff-file-heading .review-add-anchor { opacity: 1; }
+.review-document .review-diff-comment-icon { width: 16px; height: 16px; margin: auto; }
+.review-document .review-diff-metadata:not(:has([data-anchor-thread])) { display: none; }
+.review-document .review-diff-file-heading + .review-diff-metadata {
+  margin: 0;
+  padding: 6px 12px;
+  border-inline: 1px solid var(--review-line);
+  border-block-end: 1px solid var(--review-line);
+  color: var(--review-muted);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.review-document .review-diff-hunk {
+  margin: 10px 0 14px;
+  border: 1px solid var(--review-line);
+  border-radius: 6px;
+  overflow: visible; /* The inner pre alone scrolls; never clip anchor controls. */
+}
+.review-document .review-diff-hunk > pre { margin: 0; overflow-x: auto; }
+.review-document .review-diff .token.coord,
+.review-document .review-diff .diff-line-hunk { background: var(--review-diff-hunk); color: var(--review-diff-hunk-ink); }
+.review-document .review-diff .token.inserted-sign,
+.review-document .review-diff .token.inserted:not(.prefix),
+.review-document .review-diff .diff-line-add { background: var(--review-diff-add); color: var(--review-diff-add-ink); }
+.review-document .review-diff .token.deleted-sign,
+.review-document .review-diff .token.deleted:not(.prefix),
+.review-document .review-diff .diff-line-delete { background: var(--review-diff-delete); color: var(--review-diff-delete-ink); }
+.review-document .review-diff .diff-line { display: inline-block; min-inline-size: 100%; }
+.review-document .review-diff .diff-line-context { color: inherit; }
+@media (pointer: coarse), (max-width: 1023px) {
+  .review-document .review-diff-file-heading > .review-anchor-actions { min-block-size: 44px; }
+}

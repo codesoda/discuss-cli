@@ -67,8 +67,8 @@ async function profile(context, name, config) {
       const page = await context.newPage(); pages.push(page); page.setDefaultTimeout(20000);
       await page.goto(base, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__perfStreamOpen === true);
-      await page.locator(`.thread-marker[data-thread-id="${thread.id}"]`).first().click();
-      await page.locator(`.thread[data-thread-id="${thread.id}"] .followup textarea`).waitFor();
+      await page.locator(`.thread-marker[data-thread-id="${thread.id}"], [data-anchor-thread="${thread.id}"]`).first().click();
+      await page.locator(`:is(.thread, .review-thread)[data-thread-id="${thread.id}"] textarea`).waitFor();
     }
     const samples = { submissionToVisibleMs: [], observedWaitMs: [], actualTimerMs: [], intendedWaitMs: [], queueWaitMs: [], indicatorMs: [], overheadMs: [], batchMakespanMs: [], scheduleDriftMs: [] };
     const correctness = { missing: 0, duplicate: 0, misrouted: 0, indicatorFailures: 0, checked: 0, indicatorSupported: supported };
@@ -80,24 +80,27 @@ async function profile(context, name, config) {
         const page = pages[event.thread];
         const id = thread.id;
         const responseText = `${workload.response} [${name}:${batch}:${index}]`;
-        const countBefore = await page.locator(`.thread[data-thread-id="${id}"] .user-comment[data-kind="take"]`).count();
+        const card = page.locator(`:is(.thread, .review-thread)[data-thread-id="${id}"]`);
+        const takeSelector = '.user-comment[data-kind="take"], [data-message-kind="take"]';
+        const activitySelector = '.thread-activity, .review-thread-activity';
+        const countBefore = await card.locator(takeSelector).count();
         // Install before submission; DOM observer uses browser clock only for insertion, harness clock for receipt.
-        await page.evaluate(({ id, countBefore, responseText }) => {
+        await page.evaluate(({ id, countBefore, responseText, takeSelector }) => {
           window.__delayedTake = new Promise(resolve => {
-            const target = document.querySelector(`.thread[data-thread-id="${id}"]`);
+            const target = document.querySelector(`:is(.thread, .review-thread)[data-thread-id="${id}"]`);
             const observer = new MutationObserver(() => {
-              const items = [...target.querySelectorAll('.user-comment[data-kind="take"]')];
+              const items = [...target.querySelectorAll(takeSelector)];
               if (items.length <= countBefore || !items.some(item => item.textContent.includes(responseText))) return;
               observer.disconnect(); resolve({ at: performance.now(), count: items.length });
             });
             observer.observe(target, { childList: true, subtree: true });
           });
-        }, { id, countBefore, responseText });
+        }, { id, countBefore, responseText, takeSelector });
         await sleep(Math.max(0, event.offsetMs - elapsed(start, hr())));
         const sentAt = hr();
         const pending = receipt(waiters, id);
-        await page.locator(`.thread[data-thread-id="${id}"] .followup textarea`).fill(workload.question);
-        await page.locator(`.thread[data-thread-id="${id}"] .followup .save`).click();
+        await card.locator('textarea').fill(workload.question);
+        await card.getByRole('button', { name: 'Save', exact: true }).click();
         const received = await bounded(pending, 'reply.added');
         if (received.event.payload.text !== workload.question) throw new Error(`unexpected question on ${id}`);
         const handle = async () => {
@@ -106,7 +109,7 @@ async function profile(context, name, config) {
           if (supported) {
             const indicatorStart = hr();
             await bounded(activity(base, id, 'thinking', advertised), 'activity');
-            try { await page.locator(`.thread[data-thread-id="${id}"] .thread-activity`).getByText('Agent thinking').waitFor({ timeout: 3000 }); }
+            try { await card.locator(activitySelector).getByText('Agent thinking').waitFor({ timeout: 3000 }); }
             catch { correctness.indicatorFailures++; }
             indicatorNs += hr() - indicatorStart;
           }
@@ -116,7 +119,7 @@ async function profile(context, name, config) {
           if (supported) {
             const indicatorStart = hr();
             await bounded(activity(base, id, 'replying', advertised), 'activity');
-            try { await page.locator(`.thread[data-thread-id="${id}"] .thread-activity`).getByText('Agent replying').waitFor({ timeout: 3000 }); }
+            try { await card.locator(activitySelector).getByText('Agent replying').waitFor({ timeout: 3000 }); }
             catch { correctness.indicatorFailures++; }
             indicatorNs += hr() - indicatorStart;
           }
@@ -126,7 +129,7 @@ async function profile(context, name, config) {
           const visibleAt = hr();
           if (supported) {
             await bounded(activity(base, id, 'idle', advertised), 'activity');
-            try { await page.locator(`.thread[data-thread-id="${id}"] .thread-activity`).waitFor({ state: 'detached', timeout: 3000 }); }
+            try { await card.locator(activitySelector).waitFor({ state: 'detached', timeout: 3000 }); }
             catch { correctness.indicatorFailures++; }
           }
           return { id, responseText, sentAt, receivedAt: received.at, handleStart, waitStart, waitEnd, indicatorNs, postAt, visibleAt, browserInsertion: visible.at, expectedCount: countBefore + 1 };
@@ -147,10 +150,14 @@ async function profile(context, name, config) {
         if (takes.length > 1) correctness.duplicate += takes.length - 1;
         correctness.misrouted += elsewhere.length;
         const ownPage = pages[threads.findIndex(thread => thread.id === result.id)];
-        const ownDom = await ownPage.locator(`.thread[data-thread-id="${result.id}"] .user-comment[data-kind="take"]`).filter({ hasText: result.responseText }).count();
+        const takeSelector = '.user-comment[data-kind="take"], [data-message-kind="take"]';
+        const cards = ownPage.locator('.thread, .review-thread');
+        const ownDom = await cards.and(ownPage.locator(`[data-thread-id="${result.id}"]`)).locator(takeSelector)
+          .filter({ hasText: result.responseText }).count();
         if (ownDom === 0) correctness.missing++;
         if (ownDom > 1) correctness.duplicate += ownDom - 1;
-        const wrongDom = await ownPage.locator(`.thread:not([data-thread-id="${result.id}"]) .user-comment[data-kind="take"]`).filter({ hasText: result.responseText }).count();
+        const wrongDom = await cards.and(ownPage.locator(`:not([data-thread-id="${result.id}"])`)).locator(takeSelector)
+          .filter({ hasText: result.responseText }).count();
         correctness.misrouted += wrongDom;
         correctness.checked++;
         if (batch >= workload.warmup) {

@@ -1,0 +1,9 @@
+.review-pr-publication .review-pr-action { display: flex; gap: 12px; flex-wrap: wrap; border: 0; padding: 0; }
+.review-pr-publication .review-pr-action label, .review-pr-item-head label { display: inline-flex; align-items: center; gap: 6px; }
+.review-pr-publication .review-pr-field { display: block; margin: 12px 0 6px; font-weight: 600; }
+.review-pr-publication textarea { width: 100%; resize: vertical; }
+.review-pr-publication .review-pr-items { display: grid; gap: 12px; }
+.review-pr-publication .review-pr-item { padding: 12px; border: 1px solid var(--sp-rw-border-subtle); border-radius: 8px; }
+.review-pr-publication .review-pr-item-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; overflow-wrap: anywhere; }
+.review-pr-publication .review-pr-muted { color: var(--sp-rw-text-muted); overflow-wrap: anywhere; }
+.review-pr-publication .review-pr-preview { max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--sp-rw-border-subtle); border-radius: 8px; user-select: text; }

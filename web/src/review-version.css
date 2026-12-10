@@ -1,0 +1,23 @@
+.review-version { position: relative; color: var(--review-muted); font-size: 12px; white-space: nowrap; }
+.review-version-update > summary {
+  list-style: none; cursor: pointer; color: var(--review-accent);
+  border: 1px solid var(--review-accent); border-radius: 12px; padding: 2px 10px;
+}
+.review-version-update > summary::-webkit-details-marker { display: none; }
+.review-version-update > summary:hover { background: var(--review-active); }
+.review-version-update > summary:focus-visible { outline: 2px solid var(--review-accent); outline-offset: 2px; }
+.review-version-notes {
+  position: absolute; top: calc(100% + 10px); left: 0; z-index: 10;
+  width: min(520px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 72px));
+  overflow-y: auto; padding: 14px; white-space: normal;
+  color: var(--review-fg); background: var(--review-bg);
+  border: 1px solid var(--review-line); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+.review-version-notes h2 { margin: 0 0 10px; font-size: 15px; }
+.review-version-notes h3 { margin: 14px 0 4px; font-size: 13px; }
+.review-version-notes pre {
+  margin: 0; font: inherit; font-size: 12px; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.review-version-notes button { margin-top: 14px; }

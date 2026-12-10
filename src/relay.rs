@@ -145,7 +145,7 @@ pub fn is_relayed(method: &str, path: &str) -> bool {
         | ("GET", ["assets", "mermaid.min.js" | "mermaid-shim.js"])
         // Reading the review.
         | ("GET", ["api", "state"])
-        | ("GET", ["api", "files", _, "raw"])
+        | ("GET", ["api", "files", _, "raw" | "download"])
         // Threads.
         | ("POST", ["api", "threads"])
         | ("POST", ["api", "threads", _, "replies" | "resolve" | "unresolve"])
@@ -228,6 +228,7 @@ mod tests {
             ("GET", "/assets/mermaid-shim.js"),
             ("GET", "/api/state"),
             ("GET", "/api/files/f-1/raw"),
+            ("GET", "/api/files/f-1/download"),
             ("POST", "/api/threads"),
             ("POST", "/api/threads/u-1/replies"),
             ("POST", "/api/threads/u-1/resolve"),
@@ -298,6 +299,8 @@ mod tests {
             ("DELETE", "/api/state"),
             ("PUT", "/api/threads"),
             ("GET", "/api/threads"),
+            ("POST", "/api/files/f-1/download"),
+            ("DELETE", "/api/files/f-1/download"),
             ("HEAD", "/"),
             // Shapes the router would not match as the listed route.
             ("GET", ""),
@@ -306,6 +309,8 @@ mod tests {
             ("GET", "//api/state"),
             ("GET", "/api/files//raw"),
             ("GET", "/api/files/a/b/raw"),
+            ("GET", "/api/files//download"),
+            ("GET", "/api/files/f-1/download/extra"),
             ("DELETE", "/api/threads/"),
             ("POST", "/api/threads/u-1/replies/extra"),
             ("GET", "/unknown"),
