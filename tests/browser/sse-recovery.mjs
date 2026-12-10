@@ -60,20 +60,22 @@ async function session(mode) {
   };
 }
 
+const card = (page, id) => page.locator(`.review-thread[data-thread-id=${JSON.stringify(id)}]`);
+const message = (thread, kind, text) => thread.locator(`[data-message-kind="${kind}"]`).getByText(text, { exact: true });
+const summary = page => page.getByRole('button', { name: /\d+ of \d+ resolved/ });
+const note = thread => thread.getByRole('textbox', { name: 'Add note' });
+
 async function visibleTake(page, threadId, text) {
-  await page.waitForFunction(({ threadId, text }) =>
-    [...document.querySelectorAll('.thread')].some(thread =>
-      thread.dataset.threadId === threadId &&
-      [...thread.querySelectorAll('.user-comment[data-kind="take"]')].some(item => item.textContent.includes(text))),
-  { threadId, text });
-  assert.equal(await page.locator(`.thread[data-thread-id="${threadId}"] .user-comment[data-kind="take"]`).filter({ hasText: text }).count(), 1);
+  const take = message(card(page, threadId), 'take', text);
+  await take.waitFor();
+  assert.equal(await take.count(), 1);
 }
 
-// Expand all threads lives in the thread summary popover.
 async function expandAllThreads(page) {
-  await page.locator('#thread-summary-toggle').click();
-  await page.locator('#show-all').click();
-  await page.locator('#show-all[aria-pressed="true"]').waitFor();
+  await summary(page).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Expand all threads', exact: true, checked: false }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Collapse all threads', exact: true, checked: true }).waitFor();
+  await page.keyboard.press('Escape');
 }
 
 async function browserPage(browser, url) {
@@ -133,6 +135,7 @@ test('initial snapshot-to-subscription gap recovers an agent take without reload
     await s.api('POST', `/api/threads/${id}/takes`, { text });
     release();
     await navigation;
+    await expandAllThreads(page);
     await visibleTake(page, id, text);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); s.close(); }
@@ -149,9 +152,11 @@ for (const mode of ['ordinary', 'pr']) {
       const id = await s.thread(page);
       if (mode === 'pr') {
         const snapshot = await s.api('GET', '/api/state');
-        const fileId = snapshot.threads.find(thread => thread.id === id).fileId;
-        await page.locator(`.file-item[data-file-id="${fileId}"]`).click();
-        await page.waitForFunction(id => !!document.querySelector(`.thread[data-thread-id="${id}"]`), id);
+        const thread = snapshot.threads.find(thread => thread.id === id);
+        await summary(page).click();
+        await page.getByRole('menuitem').filter({ hasText: thread.snippet || thread.text }).first().click();
+      } else {
+        await expandAllThreads(page);
       }
       await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
       link.drop();
@@ -162,9 +167,7 @@ for (const mode of ['ordinary', 'pr']) {
       await s.api('POST', `/api/threads/${id}/replies`, { text: reply });
       link.restore();
       await visibleTake(page, id, take);
-      await page.waitForFunction(({ id, reply }) =>
-        [...document.querySelectorAll(`.thread[data-thread-id="${id}"] .user-comment`)]
-          .some(item => item.dataset.kind === 'reply' && item.textContent.includes(reply)), { id, reply });
+      await message(card(page, id), 'reply', reply).waitFor();
       assert.ok(await page.evaluate(() => window.__streams.length) > 1, 'page opened a new socket');
       assert.deepEqual(errors, []);
     } finally { await browser.close(); s.close(); }
@@ -180,6 +183,8 @@ test('snapshot overtaken by resolution and draft clear does not resurrect stale 
     const { page, errors } = await browserPage(browser, s.url);
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
+    await expandAllThreads(page);
+    assert.equal(await note(card(page, id)).inputValue(), 'Old server draft');
     // Capture the old snapshot, but hold its delivery while newer events arrive.
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -204,9 +209,9 @@ test('snapshot overtaken by resolution and draft clear does not resurrect stale 
     const delivered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/state');
     release();
     await delivered;
-    await page.waitForFunction(id => document.querySelector(`.thread[data-thread-id="${id}"]`)?.classList.contains('resolved'), id);
-    const thread = page.locator(`.thread[data-thread-id="${id}"]`);
-    assert.equal(await thread.locator('.followup textarea').inputValue(), '');
+    const thread = card(page, id);
+    await thread.getByText('Resolved by agent: Fixed').waitFor();
+    assert.equal(await thread.locator('textarea').inputValue(), '');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); s.close(); }
 });
@@ -220,7 +225,7 @@ test('remote draft clear overtakes held successful save response without resurre
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
-    const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
+    const textarea = note(card(page, id));
     let releaseSave;
     const saveGate = new Promise(resolve => { releaseSave = resolve; });
     let saved;
@@ -236,7 +241,7 @@ test('remote draft clear overtakes held successful save response without resurre
     await textarea.fill('Superseded saved draft');
     await savedOnServer;
     // The user stopped editing; a remote clear now supersedes the held success.
-    await page.locator('#thread-summary-toggle').focus();
+    await summary(page).focus();
     await s.api('DELETE', '/api/drafts/followup', { threadId: id });
     assert.equal((await s.api('GET', '/api/state')).drafts.followup[id], undefined);
     const delivered = page.waitForResponse(response =>
@@ -244,8 +249,8 @@ test('remote draft clear overtakes held successful save response without resurre
     releaseSave();
     await delivered;
     await page.waitForFunction(id => {
-      const thread = document.querySelector(`.thread[data-thread-id="${id}"]`);
-      return thread?.querySelector('.followup textarea')?.value === '';
+      const thread = document.querySelector(`.review-thread[data-thread-id="${id}"]`);
+      return thread?.querySelector('textarea')?.value === '';
     }, id);
     assert.equal(await textarea.inputValue(), '');
     assert.deepEqual(errors, []);
@@ -262,8 +267,10 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
-    const firstThread = page.locator(`.thread[data-thread-id="${first}"]`);
-    const secondThread = page.locator(`.thread[data-thread-id="${second}"]`);
+    const firstThread = card(page, first);
+    const secondThread = card(page, second);
+    const firstInput = note(firstThread);
+    const secondInput = note(secondThread);
     const dirtyText = 'Unsent follow-up stays in editor';
     let draftHit;
     const draftRequest = new Promise(resolve => { draftHit = resolve; });
@@ -276,7 +283,7 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
       draftHit(); await draftGate;
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"message":"offline"}}' });
     });
-    await secondThread.locator('.followup textarea').fill(dirtyText);
+    await secondInput.fill(dirtyText);
     await draftRequest;
 
     let releaseSnapshot;
@@ -305,37 +312,34 @@ test('in-flight reconciliation preserves dirty draft and pending optimistic repl
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"message":"offline"}}' });
     });
     const optimistic = 'Pending optimistic reply';
-    await firstThread.locator('.followup textarea').fill(optimistic);
-    await firstThread.locator('.followup .save').click();
+    await firstInput.fill(optimistic);
+    await firstThread.getByRole('button', { name: 'Save', exact: true }).click();
     await replyRequest;
     const take = 'Take while optimistic reply is pending';
     await s.api('POST', `/api/threads/${first}/takes`, { text: take });
     const delivered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/state');
     releaseSnapshot();
     await delivered;
-    assert.equal(await secondThread.locator('.followup textarea').inputValue(), dirtyText);
-    assert.equal(await firstThread.locator('.user-comment').filter({ hasText: optimistic }).count(), 1);
+    assert.equal(await secondInput.inputValue(), dirtyText);
+    assert.equal(await message(firstThread, 'reply', optimistic).count(), 1);
     rejectReply();
-    await firstThread.locator('.followup textarea').waitFor({ state: 'visible' });
-    await page.waitForFunction(({ first, optimistic }) =>
-      document.querySelector(`.thread[data-thread-id="${first}"] .followup textarea`)?.value === optimistic,
-    { first, optimistic });
+    const replyFailure = firstThread.getByRole('alert').filter({ hasText: 'Could not save note.' });
+    await replyFailure.waitFor();
+    assert.equal(await firstInput.inputValue(), optimistic);
+    await message(firstThread, 'reply', optimistic).waitFor({ state: 'detached' });
     await visibleTake(page, first, take);
-    assert.equal(await secondThread.locator('.followup textarea').inputValue(), dirtyText);
+    assert.equal(await secondInput.inputValue(), dirtyText);
     releaseDraft();
-    const retry = firstThread.locator('.followup .mutation-error button');
-    await retry.waitFor({ state: 'visible' });
-    assert.match(await firstThread.locator('.followup .mutation-error').textContent(), /couldn't save.*Retry/i);
-    await retry.click();
-    await page.waitForFunction(({ id, text }) =>
-      [...document.querySelectorAll(`.thread[data-thread-id="${id}"] .user-comment[data-kind="reply"]`)]
-        .some(item => item.textContent.includes(text)), { id: first, text: optimistic });
+    const savedReply = page.waitForResponse(response => response.url().endsWith(`/api/threads/${first}/replies`) && response.ok());
+    await replyFailure.getByRole('button', { name: 'Retry' }).click();
+    await savedReply;
+    await message(firstThread, 'reply', optimistic).waitFor();
     const replies = (await s.api('GET', '/api/state')).replies[first];
     assert.equal(replies.filter(reply => reply.text === optimistic).length, 1);
     await visibleTake(page, first, take);
-    const draftRetry = secondThread.locator('.followup .mutation-error button');
-    await draftRetry.waitFor({ state: 'visible' });
-    assert.equal(await secondThread.locator('.followup textarea').inputValue(), dirtyText);
+    const draftRetry = secondThread.getByRole('alert').getByRole('button', { name: 'Retry' });
+    await draftRetry.waitFor();
+    assert.equal(await secondInput.inputValue(), dirtyText);
     await draftRetry.click();
     await page.waitForFunction(async ({ id, text }) => {
       const state = await (await fetch('/api/state')).json();
@@ -354,9 +358,11 @@ test('take adopted from a reconciliation snapshot clears activity and shows its 
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await s.api('POST', `/api/threads/${id}/activity`, { status: 'replying' });
-    const thread = page.locator(`.thread[data-thread-id="${id}"]`);
-    await thread.locator('.thread-activity').waitFor({ state: 'attached' });
-    assert.equal(await thread.evaluate(el => el.classList.contains('open')), false);
+    const thread = card(page, id);
+    const heading = thread.getByRole('button', { name: '#1 Review', exact: true });
+    await heading.click();
+    await thread.getByRole('status', { name: 'Agent replying…' }).waitFor();
+    await heading.click();
     const text = 'Take captured by the reconciliation snapshot';
     // Commit the take while the reconciliation fetch is in flight, so the
     // snapshot contains it and its buffered socket event is discarded as stale.
@@ -369,10 +375,12 @@ test('take adopted from a reconciliation snapshot clears activity and shows its 
     });
     await page.evaluate(() => window.__streams.at(-1).dispatchEvent(
       new MessageEvent('message', { data: '{"kind":"stream.sync","payload":{}}' })));
-    await page.locator('#toast-host .toast').filter({ hasText: text }).waitFor();
-    await thread.locator('.thread-activity').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('#toast-host .toast').count(), 1);
-    assert.equal(await thread.locator('.user-comment[data-kind="take"]').filter({ hasText: text }).count(), 1);
+    const toast = page.getByRole('group', { name: 'Agent reply notification' });
+    await toast.getByText(text, { exact: true }).waitFor();
+    assert.equal(await toast.count(), 1);
+    await toast.getByRole('button', { name: /Agent replied/ }).click();
+    await visibleTake(page, id, text);
+    await thread.getByRole('status', { name: 'Agent replying…' }).waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
   } finally { await browser.close(); s.close(); }
 });
@@ -388,7 +396,7 @@ test('typing a draft does not re-read state or rebuild the focused textarea', as
     await expandAllThreads(page);
     let stateReads = 0;
     page.on('request', request => { if (new URL(request.url()).pathname === '/api/state') stateReads++; });
-    const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
+    const textarea = note(card(page, id));
     await textarea.evaluate(el => { el.dataset.original = 'yes'; });
     const text = 'Typed one key at a time';
     await textarea.pressSequentially(text, { delay: 15 });
@@ -414,7 +422,7 @@ test('remote draft matching an earlier local value is not mistaken for our echo'
     await page.goto(s.url);
     await page.waitForFunction(() => window.__streams?.at(-1)?.readyState === WebSocket.OPEN);
     await expandAllThreads(page);
-    const textarea = page.locator(`.thread[data-thread-id="${id}"] .followup textarea`);
+    const textarea = note(card(page, id));
     const serverDraft = async () => (await s.api('GET', '/api/state')).drafts.followup[id]?.text;
     // Hold both writes after they commit, so Alpha and Beta share one dirty window.
     const gates = [];
@@ -444,13 +452,13 @@ test('remote draft matching an earlier local value is not mistaken for our echo'
     gates[0].release();
     await held(2);
     assert.equal(await serverDraft(), 'Beta');
-    await page.locator('#thread-summary-toggle').focus();
+    await summary(page).focus();
     // Another client restores the earlier text while our write is unconfirmed.
     await s.api('POST', '/api/drafts/followup', { threadId: id, text: 'Alpha' });
     assert.equal(await serverDraft(), 'Alpha');
     gates[1].release();
     await page.waitForFunction(id =>
-      document.querySelector(`.thread[data-thread-id="${id}"] .followup textarea`)?.value === 'Alpha', id);
+      document.querySelector(`.review-thread[data-thread-id="${id}"] textarea`)?.value === 'Alpha', id);
     await page.waitForTimeout(300);
     assert.deepEqual(extraWrites, []);
     assert.equal(await serverDraft(), 'Alpha');

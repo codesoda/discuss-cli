@@ -1,14 +1,16 @@
 .review-demo {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 10px;
   min-width: 0;
+  height: var(--review-demo-height, 36px);
   color: #f3eee5;
   font-size: 12px;
   white-space: nowrap;
-  background: #34312c;
-  border-radius: 6px;
-  padding: 2px 8px;
+  background: #1b1b1b;
+  border-block-end: 1px solid #444;
+  padding: 0 16px;
 }
 .review-demo strong { font-size: 11px; letter-spacing: .06em; }
 .review-demo-scenarios {
@@ -26,8 +28,8 @@
 }
 .review-demo #demo-notice { color: #e0d2b8; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1023px) {
-  .review-demo { padding-block: 0; }
-  .review-demo-scenarios { min-height: 44px; }
+  .review-demo { justify-content: flex-start; padding-inline: 12px; }
+  .review-demo-scenarios { min-height: 36px; }
   .review-demo #demo-notice { white-space: normal; }
   .review-demo:has(#demo-notice) strong { display: none; }
 }

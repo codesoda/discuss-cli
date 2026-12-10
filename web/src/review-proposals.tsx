@@ -48,7 +48,7 @@ function message(error: unknown) { return error instanceof Error ? error.message
 
 /** One hook per review session, not per file: file switches retain the rewrite draft. */
 export function useReviewProposals({ file, sourceVersion, local, complete, eventSignal, onSourceUpdated }: ReviewProposalsOptions): {
-  toolbar: ReactNode; ribbon: ReactNode; settingsControl: ReactNode; documentPreview?: ReviewProposalPreview;
+  rewriteDialog: ReactNode; openRewrite?: () => void; ribbon: ReactNode; settingsControl: ReactNode; documentPreview?: ReviewProposalPreview;
 } {
   const [listing, setListing] = useState<Listing>();
   const [loading, setLoading] = useState(true);
@@ -74,6 +74,7 @@ export function useReviewProposals({ file, sourceVersion, local, complete, event
   // The server's per-file stale bit is authoritative: other files can advance the global revision.
   const stale = !!proposal && (proposal.stale || sourceVersion > proposal.baseVersion);
 
+  useEffect(() => { setPreview(undefined); }, [fileId]);
   useEffect(() => {
     if (!local || complete) { requestId.current++; return; }
     const id = ++requestId.current;
@@ -160,12 +161,10 @@ export function useReviewProposals({ file, sourceVersion, local, complete, event
     return () => document.removeEventListener('keydown', shortcut);
   });
 
-  if (!local) return { toolbar: null, ribbon: null, settingsControl: null };
+  if (!local) return { rewriteDialog: null, ribbon: null, settingsControl: null };
   const error = failure && <p className="review-proposal-error" role="alert">{failure.text} <Button type="button" variant="outline" onClick={failure.retry}>Retry</Button></p>;
   const live = <span className="review-proposal-sr" aria-live="polite" aria-atomic="true">{announcement}</span>;
-  const toolbar = available && <div className="review-proposal-toolbar">
-    <Button type="button" variant="outline" disabled={busy} onClick={() => setRewriteOpen(true)}>Request rewrite…</Button>
-    <Dialog open={rewriteOpen} onOpenChange={open => { if (!open && !busy) setRewriteOpen(false); }}>
+  const rewriteDialog = available && <Dialog open={rewriteOpen} onOpenChange={open => { if (!open && !busy) setRewriteOpen(false); }}>
       <DialogPopup size="sm" className="review-proposal-dialog" showCloseButton={false}>
         <DialogHeader><DialogTitle>Request rewrite</DialogTitle><DialogDescription>Tell the agent what to change in this document.</DialogDescription></DialogHeader>
         <DialogPanel><label htmlFor="review-rewrite-instruction">Instructions (optional)</label>
@@ -176,8 +175,7 @@ export function useReviewProposals({ file, sourceVersion, local, complete, event
         <DialogFooter><DialogClose render={<Button type="button" variant="ghost" disabled={busy} />}>Cancel</DialogClose>
           <Button type="button" disabled={busy} onClick={() => void requestRewrite(currentFileId, drafts[currentFileId] ?? '')}>{busy ? 'Sending…' : 'Request rewrite'}</Button></DialogFooter>
       </DialogPopup>
-    </Dialog>
-  </div>;
+  </Dialog>;
   const settingsControl = !complete && <div className="review-proposal-setting">
     <Button type="button" variant="outline" aria-pressed={listing?.holdAgentEdits ?? false} disabled={holdPending || !listing}
       onClick={() => void setHold(!listing?.holdAgentEdits)}>Review changes before applying: {listing?.holdAgentEdits ? 'On' : 'Off'}</Button>
@@ -211,5 +209,5 @@ export function useReviewProposals({ file, sourceVersion, local, complete, event
       </div>
     </section>}
   </div>;
-  return { toolbar, ribbon, settingsControl, documentPreview };
+  return { rewriteDialog, openRewrite: available && !busy ? () => setRewriteOpen(true) : undefined, ribbon, settingsControl, documentPreview };
 }

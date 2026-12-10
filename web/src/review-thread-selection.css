@@ -1,0 +1,21 @@
+.review-thread-selection {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem;
+  border: 1px solid var(--review-line-strong);
+  border-radius: 0.4rem;
+  background: var(--review-bg);
+  color: var(--review-fg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+}
+
+.review-thread-selection[hidden] { display: none; }
+.review-thread-selection button { cursor: pointer; }
+@media (max-width: 1023px), (pointer: coarse) {
+  .review-thread-selection button { min-height: 44px; min-width: 44px; }
+}
+.review-thread-selection button:disabled { cursor: not-allowed; }
+.review-thread-selection [role="status"]:empty { display: none; }

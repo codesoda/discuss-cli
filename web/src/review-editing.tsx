@@ -208,7 +208,7 @@ export function useReviewEditing({ activeFileId, activeVersion, canEdit, enabled
   const unavailable = !active && enabled && canEdit
     ? [...drafts.current.values()].find(value => value.fileId === activeFileId && value.error) : null;
   const root = document.getElementById('doc-content');
-  const fallback = unavailable && root && createPortal(
+  const fallback = unavailable && root &&
     <div className="review-block-editor review-block-editor-unavailable" role="alert">
       <p>{unavailable.error}</p>
       {unavailable.original && <textarea aria-label="Unsaved block markdown" value={unavailable.text}
@@ -222,7 +222,7 @@ export function useReviewEditing({ activeFileId, activeVersion, canEdit, enabled
       <button type="button" onClick={() => { drafts.current.delete(keyFor(unavailable.fileId, unavailable.index)); refresh(); }}>
         {unavailable.original ? 'Discard draft' : 'Dismiss'}
       </button>
-    </div>, root);
+    </div>;
   const editor = active && createPortal(
     <div className="review-block-editor" onClick={event => event.stopPropagation()}>
       <textarea autoFocus aria-label="Edit block markdown" spellCheck={false} disabled={active.saving}

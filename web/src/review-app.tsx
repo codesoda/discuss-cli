@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { reviewJson, ReviewApiError } from './review-api';
+import { useReviewActivity } from './review-activity';
 import { formatImagePercent, selectorDraftAnchor, type ElementAnchor, type ImageAnchor } from './review-anchors';
 import { SettingsDialog, VerdictDialog, type ReviewPreferences } from './review-dialogs';
 import { ReviewDocument, type DocumentAnchor, type ReviewDocumentHandle } from './review-document';
@@ -8,6 +9,8 @@ import { useReviewProposals } from './review-proposals';
 import { draftKey, type DraftTarget } from './review-drafts';
 import { ReviewLayout, reviewFileOrder, type ReviewLayoutHandle, type ReviewPanel } from './review-layout';
 import { ReviewDemo } from './review-demo';
+import { ReviewFollowup } from './review-followup';
+import { appendThreadQuote, ReviewThreadSelection } from './review-thread-selection';
 import { useReviewPrControls } from './review-pr-controls';
 import { useReviewPrPublication } from './review-pr-publication';
 import { viewedForHead } from './review-pr-state';
@@ -15,12 +18,13 @@ import { ReviewPrototype, type PrototypeSelection, type PrototypeSelectionState,
 import { useReviewVoice } from './review-voice';
 import { createReviewModel, type ReviewSnapshot, type ReviewThread, type VerdictSelection } from './review-model';
 import { Button } from './siteplane/components/button';
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from './siteplane/components/menu';
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from './siteplane/components/menu';
 import { Textarea } from './siteplane/components/textarea';
 import './review-app.css';
 
 export type RenderedFile = { id: string; html: string };
-type ComposerTarget = DraftTarget | { scope: 'image'; fileId: string; imageAnchor: ImageAnchor };
+type NewThreadDraft = Extract<DraftTarget, { scope: 'newThread' }>;
+type ComposerTarget = NewThreadDraft | { scope: 'image'; fileId: string; imageAnchor: ImageAnchor };
 interface Composer {
   target: ComposerTarget;
   anchor?: DocumentAnchor;
@@ -28,6 +32,7 @@ interface Composer {
   sourceVersion: number;
 }
 interface MutationFailure { message: string; retry: () => void }
+type Submission = { generation: number; key?: string; raw: string; edit?: symbol };
 
 function Fail({ failure }: { failure?: MutationFailure }) {
   if (!failure) return null;
@@ -50,29 +55,51 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   const [composer, setComposer] = useState<Composer>();
   const [composerText, setComposerText] = useState('');
   const draftAttempt = useRef(0);
+  const composerGeneration = useRef(0);
+  const [submission, setSubmission] = useState<Submission>();
+  const draftEdits = useRef(new Map<string, symbol>());
   const [composeFailure, setComposeFailure] = useState<MutationFailure>();
   const [threadFailure, setThreadFailure] = useState<MutationFailure>();
   const [finishFailure, setFinishFailure] = useState<MutationFailure>();
-  const [sending, setSending] = useState(false);
+  const sending = submission !== undefined;
   const [finishing, setFinishing] = useState(false);
   const [settings, setSettings] = useState(false);
   const [verdict, setVerdict] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [takeNotices, setTakeNotices] = useState<{ id: string; threadId: string; text: string }[]>([]);
+  const [sourceWarning, setSourceWarning] = useState<{ title: string; message: string }>();
   const [inspect, setInspect] = useState(() => seed.files[0]?.kind === 'html');
   const [proposalSignal, setProposalSignal] = useState(0);
   const [prototypeStatus, setPrototypeStatus] = useState<PrototypeSelectionState>('ready');
+  const [prototypeSync, setPrototypeSync] = useState(0);
   const layout = useRef<ReviewLayoutHandle>(null);
   const doc = useRef<ReviewDocumentHandle>(null);
   const prototype = useRef<ReviewPrototypeHandle>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const focusReturn = useRef<HTMLElement>(null);
   const firstRender = useRef(files[0]);
+  const threadList = useRef<HTMLElement>(null);
+  const threadCards = useRef(new Map<string, HTMLElement>());
+  const pendingThreadJump = useRef<string | undefined>(undefined);
+  const activityRef = useRef<ReturnType<typeof useReviewActivity> | null>(null);
   const [model] = useState(() => createReviewModel(seed, {
     onSourceUpdated: update => setRendered(previous => new Map(previous).set(update.fileId, update.renderedHtml)),
-    onConnected: () => setProposalSignal(value => value + 1),
+    onConnected: () => {
+      setProposalSignal(value => value + 1);
+      activityRef.current?.refreshAgentStatuses();
+    },
+    onSnapshotAdopted: () => setPrototypeSync(generation => generation + 1),
+    onActivity: (activity, current) => activityRef.current?.onActivity(activity, current),
+    onAgentStatus: statuses => activityRef.current?.onAgentStatus(statuses),
     onProposalsChanged: () => setProposalSignal(value => value + 1),
+    onSourceSaveFailed: (reason, message) => setSourceWarning({ title: reason === 'external_change'
+      ? 'File changed outside Discuss — edit not written' : 'Edit not written to file', message }),
     onNewActivity: (kind, payload) => {
-      if (kind === 'take.added') setAnnouncement(`Agent replied: ${payload.text.slice(0, 120)}`);
+      if (kind === 'take.added' && 'threadId' in payload) {
+        setAnnouncement(`Agent replied: ${payload.text.slice(0, 120)}`);
+        const card = threadCards.current.get(payload.threadId);
+        if (!card?.hasAttribute('data-open') || !card.getClientRects().length) setTakeNotices(previous => [...previous, payload]);
+      }
       if (kind === 'thread.created') setAnnouncement('New review thread');
       if (kind === 'reply.added') setAnnouncement('New reply');
     },
@@ -83,9 +110,20 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   const complete = snapshot.reviewComplete === true || prPublished;
   const prLoading = prSession?.phase === 'loading';
   const isDemo = !!snapshot.demoScenarios?.length;
+  const takeNotice = !complete ? takeNotices[0] : undefined;
+  useEffect(() => {
+    if (!takeNotice) return;
+    const timer = window.setTimeout(dismissTake, 6000);
+    return () => window.clearTimeout(timer);
+  }, [takeNotice]);
+  function dismissTake() { setTakeNotices(notices => notices.slice(1)); }
   const activeFile = snapshot.files.find(file => file.id === fileId);
+  const downloadHref = activeFile && !complete && snapshot.liveSession !== true
+    ? `/api/files/${encodeURIComponent(activeFile.id)}/download` : undefined;
   const fileVersion = snapshot.fileSourceVersions?.[fileId] ?? snapshot.sourceVersion;
   const local = snapshot.sharedSession !== true;
+  const activity = useReviewActivity({ snapshot, complete, local });
+  activityRef.current = activity;
   const canEdit = local && !complete && !prLoading && activeFile?.kind === 'markdown';
   const editing = canEdit && prefs.editMode === true;
   const blockEditing = useReviewEditing({ activeFileId: fileId, activeVersion: fileVersion, canEdit,
@@ -110,16 +148,37 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     id: file.id, path: file.path, html: rendered.get(file.id), staticAdded: !rendered.has(file.id),
     sourceVersion: snapshot.fileSourceVersions?.[file.id] ?? 0,
   })), [snapshot.files, snapshot.fileSourceVersions, rendered]);
-  const threads = snapshot.threads.filter(thread => thread.fileId === fileId)
-    .sort((a, b) => a.anchorStart - b.anchorStart || a.createdAt.localeCompare(b.createdAt));
+  const orderedThreads = useMemo(() => {
+    const orderByFile = new Map(snapshot.files.map((file, index) => [file.id, index]));
+    return [...snapshot.threads].sort((a, b) =>
+      (orderByFile.get(a.fileId) ?? Infinity) - (orderByFile.get(b.fileId) ?? Infinity)
+      || Number(!!a.orphaned) - Number(!!b.orphaned)
+      || a.anchorStart - b.anchorStart || a.createdAt.localeCompare(b.createdAt));
+  }, [snapshot.files, snapshot.threads]);
+  const threads = orderedThreads.filter(thread => thread.fileId === fileId);
+  const selectedThreadIndex = orderedThreads.findIndex(thread => thread.id === threadId);
+  useEffect(() => {
+    if (!threadId || pendingThreadJump.current !== threadId) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const card = threadCards.current.get(threadId);
+        if (!card?.getClientRects().length) return;
+        pendingThreadJump.current = undefined;
+        const thread = model.getSnapshot().threads.find(item => item.id === threadId);
+        if (thread) scrollToThreadAnchor(thread);
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        card.querySelector<HTMLElement>('.review-thread-heading')?.focus({ preventScroll: true });
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [threadId, fileId, panel]);
 
   useEffect(() => {
     model.start();
     return () => model.stop();
   }, [model]);
   useEffect(() => {
-    // Import replaces the placeholder with rendered diffs that /api/state does not carry.
-    // A snapshot on reconnect detects it even if the event was missed.
+    // State snapshots do not carry the rendered diffs for a newly imported PR.
     if (seed.prSession?.phase === 'loading' && prSession && !prLoading) window.location.reload();
   }, [seed.prSession?.phase, prSession, prLoading]);
   useLayoutEffect(() => {
@@ -134,7 +193,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     query.addEventListener('change', color);
     return () => query.removeEventListener('change', color);
   }, [prefs.theme]);
-  const composerKey = composer && (composer.target.scope === 'image' ? `image:${composer.target.fileId}` : draftKey(composer.target));
+  const composerKey = composer && composerGeneration.current;
   useLayoutEffect(() => { if (composerKey && !complete) input.current?.focus(); }, [composerKey, complete]);
   useEffect(() => {
     if (activeFile?.kind !== 'html' || complete) return;
@@ -158,7 +217,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     document.addEventListener('keydown', toggleEdit);
     return () => document.removeEventListener('keydown', toggleEdit);
   }, [canEdit, editing]);
-  const storedDraft = composer ? readDraft(composer.target) : '';
+  const storedDraft = composer ? visibleDraft(composer.target) : '';
   useEffect(() => {
     if (!composer) return;
     // The wire treats whitespace-only drafts as cleared. Keep that whitespace
@@ -181,8 +240,10 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   }
 
   function rememberFocus() { if (document.activeElement instanceof HTMLElement) focusReturn.current = document.activeElement; }
+  const composerSending = submission?.generation === composerGeneration.current;
   function closeComposer() {
-    if (sending) return;
+    if (composerSending) return;
+    composerGeneration.current++;
     draftAttempt.current++;
     setComposer(undefined);
     setComposeFailure(undefined);
@@ -190,11 +251,12 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     else if (composer?.anchor) doc.current?.jumpTo(composer.anchor.startIdx);
   }
   function openComposer(next: Composer) {
-    if (complete || prLoading || sending) return;
+    if (complete || prLoading || (sending && !next.element)) return;
     rememberFocus();
+    composerGeneration.current++;
     draftAttempt.current++;
     setComposeFailure(undefined);
-    setComposerText(readDraft(next.target));
+    setComposerText(visibleDraft(next.target));
     layout.current?.closePanel();
     setComposer(next);
   }
@@ -203,27 +265,60 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     setThreadFailure(undefined);
     layout.current?.openPanel('threads');
   }
+  function revealThread(thread: ReviewThread) {
+    if (thread.fileId !== fileId) selectFile(thread.fileId);
+    pendingThreadJump.current = thread.id;
+    const existing = threadCards.current.get(thread.id);
+    if (thread.id === threadId && existing?.getClientRects().length) {
+      pendingThreadJump.current = undefined;
+      scrollToThreadAnchor(thread);
+      existing.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      existing.querySelector<HTMLElement>('.review-thread-heading')?.focus({ preventScroll: true });
+    }
+    openThread(thread.id);
+  }
+  function scrollToThreadAnchor(thread: ReviewThread) {
+    if (thread.orphaned) return;
+    if (thread.elementAnchor) prototype.current?.jumpToThread(thread.id);
+    else if (thread.imageAnchor) doc.current?.jumpToImageThread(thread.id);
+    else doc.current?.jumpTo(thread.anchorStart);
+  }
   function jump(thread: ReviewThread) {
     layout.current?.closePanel();
-    requestAnimationFrame(() => {
-      if (thread.elementAnchor) prototype.current?.jumpToThread(thread.id);
-      else if (thread.imageAnchor) doc.current?.jumpToImageThread(thread.id);
-      else doc.current?.jumpTo(thread.anchorStart);
+    requestAnimationFrame(() => scrollToThreadAnchor(thread));
+  }
+  function quoteThread(id: string, quote: string) {
+    if (complete || snapshot.resolutions[id]) return;
+    const editor = threadCards.current.get(id)?.querySelector<HTMLTextAreaElement>('[data-followup-input]');
+    if (!editor || editor.disabled) return;
+    const text = appendThreadQuote(editor.value, quote);
+    void model.writeDraft({ scope: 'followup', threadId: id }, text).catch(error => {
+      setThreadFailure({ message: errorText(error, 'Could not save quoted draft.'), retry: () => {
+        const latest = threadCards.current.get(id)?.querySelector<HTMLTextAreaElement>('[data-followup-input]');
+        if (latest) void threadMutation(() => model.writeDraft({ scope: 'followup', threadId: id }, latest.value));
+      } });
     });
+    requestAnimationFrame(() => { editor.focus(); editor.setSelectionRange(editor.value.length, editor.value.length); });
   }
   function readDraft(target: ComposerTarget) {
     // Image points/regions don't use the numeric draft-anchor REST routes.
     if (target.scope === 'image') return '';
     const state = model.getSnapshot().drafts;
-    return target.scope === 'followup' ? state.followup[target.threadId]?.text ?? ''
-      : state.newThread[`${target.fileId}|${target.anchorStart}-${target.anchorEnd}`]?.text ?? '';
+    return state.newThread[`${target.fileId}|${target.anchorStart}-${target.anchorEnd}`]?.text ?? '';
+  }
+  function visibleDraft(target: ComposerTarget) {
+    const raw = readDraft(target);
+    if (target.scope === 'image') return raw;
+    const key = draftKey(target);
+    return submission?.key === key && submission.edit === draftEdits.current.get(key) && submission.raw === raw
+      && submission.generation !== composerGeneration.current ? '' : raw;
   }
   function selectElement(selection: PrototypeSelection) {
-    if (complete || sending) return;
+    if (complete || prLoading) return;
     const index = selectorDraftAnchor(selection.anchor.selector);
     const target: DraftTarget = { scope: 'newThread', fileId: selection.fileId, anchorStart: index, anchorEnd: index };
     const from = composer?.target;
-    const moved = prototypeStatus !== 'ready' && composer?.element && from?.scope === 'newThread'
+    const moved = !composerSending && prototypeStatus !== 'ready' && composer?.element && from?.scope === 'newThread'
       && from.fileId === selection.fileId && draftKey(from) !== draftKey(target) ? readDraft(from) : '';
     openComposer({ target, sourceVersion: selection.sourceVersion,
       element: { anchor: selection.anchor, breadcrumb: selection.breadcrumb, snippet: selection.snippet } });
@@ -231,6 +326,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     const previous = readDraft(target);
     const text = previous.trim() && previous !== moved ? `${previous}\n\n${moved}` : moved;
     setComposerText(text);
+    draftEdits.current.set(draftKey(target), Symbol());
     const transfer = () => {
       void model.writeDraft(target, text).then(() => model.writeDraft(from, '')).then(() => setComposeFailure(undefined), error => {
         setComposeFailure({ message: errorText(error, 'Could not move the element draft.'), retry: transfer });
@@ -245,7 +341,8 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     }
   }
 
-  function writeDraft(target: DraftTarget, text: string) {
+  function writeDraft(target: NewThreadDraft, text: string) {
+    draftEdits.current.set(draftKey(target), Symbol());
     const attempt = ++draftAttempt.current;
     setComposeFailure(undefined);
     model.writeDraft(target, text).catch(error => {
@@ -253,51 +350,60 @@ export function ReviewApp({ seed, files, initialPrefs }: {
       setComposeFailure({ message: errorText(error, 'Could not save draft.'), retry: () => writeDraft(target, readDraft(target)) });
     });
   }
-  async function submit(target: Composer) {
+  async function submit(target: Composer, previous?: Submission) {
     const draft = target.target;
-    const text = (draft.scope === 'image' ? input.current?.value ?? composerText : readDraft(draft)).trim();
-    if (sending || complete || !text || (target.element && prototypeStatus !== 'ready')) return;
-    setSending(true);
+    const generation = previous?.generation ?? composerGeneration.current;
+    const raw = previous?.raw ?? input.current?.value ?? composerText;
+    const text = raw.trim();
+    if (sending || complete || model.getSnapshot().reviewComplete || !text || (!previous && target.element && prototypeStatus !== 'ready')) return;
+    const key = draft.scope === 'image' ? undefined : draftKey(draft);
+    const pending: Submission = previous ?? { generation, key, raw, edit: key ? draftEdits.current.get(key) : undefined };
+    const wasEdited = () => !!key && draftEdits.current.get(key) !== pending.edit;
+    setSubmission(pending);
     setComposeFailure(undefined);
     try {
-      if (draft.scope === 'followup') {
-        await model.reply(draft.threadId, text);
-        setThreadId(draft.threadId);
-      } else {
-        let created;
-        if (draft.scope === 'image') {
-          created = await model.createThread({ fileId: draft.fileId, imageAnchor: draft.imageAnchor,
-            snippet: '', text, sourceVersion: target.sourceVersion });
-        } else if (target.element) {
-          created = await model.createThread({ fileId: draft.fileId, anchorStart: 0, anchorEnd: 0,
-            elementAnchor: target.element.anchor, snippet: target.element.snippet, breadcrumb: target.element.breadcrumb,
-            text, sourceVersion: target.sourceVersion });
-        } else if (target.anchor) {
-          const { snippet, lineRange } = target.anchor;
-          created = await model.createThread({ fileId: draft.fileId, anchorStart: draft.anchorStart, anchorEnd: draft.anchorEnd,
-            snippet, text, sourceVersion: target.sourceVersion, ...(lineRange ? { lineRange } : {}) });
-        } else return;
+      let created;
+      if (draft.scope === 'image') {
+        created = await model.createThread({ fileId: draft.fileId, imageAnchor: draft.imageAnchor,
+          snippet: '', text, sourceVersion: target.sourceVersion });
+      } else if (target.element) {
+        created = await model.createThread({ fileId: draft.fileId, anchorStart: 0, anchorEnd: 0,
+          elementAnchor: target.element.anchor, snippet: target.element.snippet, breadcrumb: target.element.breadcrumb,
+          text, sourceVersion: target.sourceVersion });
+      } else if (target.anchor) {
+        const { snippet, lineRange } = target.anchor;
+        created = await model.createThread({ fileId: draft.fileId, anchorStart: draft.anchorStart, anchorEnd: draft.anchorEnd,
+          snippet, text, sourceVersion: target.sourceVersion, ...(lineRange ? { lineRange } : {}) });
+      } else return;
+      if (composerGeneration.current === generation) {
         if (draft.fileId !== fileId) setFileId(draft.fileId);
         setThreadId(created.id);
+        setComposer(undefined);
+        layout.current?.openPanel('threads');
       }
-      setComposer(undefined);
-      layout.current?.openPanel('threads');
-      if (draft.scope === 'image') return;
+      // Inspect can open the next element while this request is in flight.
+      if (draft.scope === 'image' || wasEdited() || readDraft(draft) !== raw) return;
       await model.writeDraft(draft, '').catch(error => {
-        const retry = () => void model.writeDraft(draft, '').then(() => setThreadFailure(undefined), error => {
-          setThreadFailure({ message: errorText(error, 'Could not clear the submitted draft.'), retry });
-        });
+        const retry = () => {
+          if (wasEdited() || readDraft(draft)) { setThreadFailure(undefined); return; }
+          void model.writeDraft(draft, '').then(() => setThreadFailure(undefined), error => {
+            setThreadFailure({ message: errorText(error, 'Could not clear the submitted draft.'), retry });
+          });
+        };
         setThreadFailure({ message: errorText(error, 'Could not clear the submitted draft.'), retry });
       });
     } catch (error) {
-      if (target.element && error instanceof ReviewApiError && error.code === 'stale_source_version') {
+      if (composerGeneration.current !== generation) {
+        setThreadFailure({ message: errorText(error, 'Could not post the previous comment.'),
+          retry: () => { setThreadFailure(undefined); void submit(target, pending); } });
+      } else if (target.element && error instanceof ReviewApiError && error.code === 'stale_source_version') {
         setPrototypeStatus('stale');
         model.requestReconcile();
       } else {
         setComposeFailure({ message: errorText(error, 'Could not post comment.'), retry: () => void submit(target) });
       }
     } finally {
-      setSending(false);
+      setSubmission(undefined);
     }
   }
   function handleComposeKey(event: KeyboardEvent<HTMLTextAreaElement>, target: Composer) {
@@ -332,7 +438,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     openThreadCount: snapshot.threads.filter(thread => thread.fileId === file.id && !snapshot.resolutions[thread.id]).length }));
   return <>
     <ReviewLayout ref={layout} files={fileRows} activeFileId={fileId} onSelectFile={selectFile}
-      panel={panel} onPanelChange={setPanel} complete={complete} theme={prefs.theme ?? 'system'}
+      panel={panel} onPanelChange={setPanel} complete={complete}
       finishing={finishing} verdictRequired={!!snapshot.verdictConfig}
       finishText={prSession ? prLoading ? 'Importing PR…' : 'Finish review…' : undefined}
       finishDisabled={prLoading} showVersion={local}
@@ -343,17 +449,25 @@ export function ReviewApp({ seed, files, initialPrefs }: {
           {' '}<a href={reply.url} target="_blank" rel="noopener noreferrer">View published reply {index + 1}</a>.
         </span>)}
       </> : undefined}
-      headerExtra={isDemo ? <ReviewDemo scenarios={snapshot.demoScenarios} demoPr={prSession?.demo} /> : prControls.toolbar}
+      headerExtra={prControls.toolbar}
+      demoStrip={isDemo ? <ReviewDemo scenarios={snapshot.demoScenarios} demoPr={prSession?.demo} /> : undefined}
       filesCollapsed={prefs.filesCollapsed === true} onFilesCollapsedChange={filesCollapsed => changePrefs({ filesCollapsed })}
       threadPaneWidth={prefs.threadPaneWidth} onThreadPaneWidthChange={threadPaneWidth => changePrefs({ threadPaneWidth })}
-      onThemeChange={theme => changePrefs({ theme })} onOpenSettings={() => { rememberFocus(); setSettings(true); }}
+      onOpenSettings={() => { rememberFocus(); setSettings(true); }}
+      agentStatus={activity.header}
       toolbar={<Menu>
-        <MenuTrigger render={<Button size="sm" variant="outline" type="button" disabled={complete} />}>
-          {snapshot.threads.filter(thread => snapshot.resolutions[thread.id]).length} of {snapshot.threads.length} resolved ▾
+        <MenuTrigger render={<Button className="review-thread-summary-trigger" size="sm" variant="outline" type="button" disabled={complete} />}>
+          <strong>{snapshot.threads.filter(thread => snapshot.resolutions[thread.id]).length} of {snapshot.threads.length}</strong> resolved <span aria-hidden="true">▾</span>
         </MenuTrigger>
         <MenuPopup align="end">
-          <MenuItem onClick={() => setShowAll(!showAll)}>{showAll ? 'Hide all threads' : 'Show all threads'}</MenuItem>
-          {threads.map(thread => <MenuItem key={thread.id} onClick={() => openThread(thread.id)}>{thread.snippet || `Comment on block ${thread.anchorStart}`}</MenuItem>)}
+          <MenuCheckboxItem checked={showAll} closeOnClick={false} onCheckedChange={checked => {
+            setShowAll(checked);
+            if (!checked) setThreadId(undefined);
+          }}>{showAll ? 'Collapse all threads' : 'Expand all threads'}</MenuCheckboxItem>
+          {orderedThreads.map(thread => <MenuItem key={thread.id} onClick={() => revealThread(thread)}>
+            {thread.snippet || thread.text || `Comment on block ${thread.anchorStart}`}
+            {thread.fileId !== fileId && ` · ${snapshot.files.find(file => file.id === thread.fileId)?.path ?? ''}`}
+          </MenuItem>)}
         </MenuPopup>
       </Menu>}
       onFinish={() => {
@@ -362,15 +476,33 @@ export function ReviewApp({ seed, files, initialPrefs }: {
         else if (snapshot.verdictConfig) setVerdict(true);
         else void finishPlain();
       }}
-      documentTools={canEdit || proposals.toolbar || voice.control ? <>
-        {canEdit && <Button type="button" size="sm" variant="outline" aria-pressed={editing}
-          onClick={() => changePrefs({ editMode: !editing })}>Edit</Button>}
-        {proposals.toolbar}
+      documentTools={downloadHref || canEdit || voice.control ? <>
         {voice.control}
+        {downloadHref && <Button className="review-pane-icon" size="sm" variant="ghost"
+          render={<a id="download-file" aria-label="Download file" title="Download file" href={downloadHref} download />}>
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M8 2v8M4.5 7l3.5 3.5L11.5 7M3 13.5h10" /></svg>
+        </Button>}
+        {canEdit && <Menu>
+          <MenuTrigger openOnHover delay={180} closeDelay={220}
+            render={<Button type="button" size="sm" variant="ghost" className="review-pane-icon" aria-label={`Mode: ${editing ? 'Edit' : 'Comment'}`} />}>
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <path d={editing ? 'M2 13.75 2.5 10l7.75-7.75L14 6l-7.75 7.75zM9 3.5l3.5 3.5' : 'M14 7.4a6 6 0 0 1-8.5 5.4l-3.7 1.1 1.1-3.2A6 6 0 1 1 14 7.4Z'} />
+            </svg>
+          </MenuTrigger>
+          <MenuPopup align="end" className="review-mode-menu">
+            <MenuItem onClick={() => changePrefs({ editMode: false })}>Comment {!editing && <span aria-hidden="true">✓</span>}</MenuItem>
+            <MenuItem onClick={() => changePrefs({ editMode: true })}>Edit {editing && <span aria-hidden="true">✓</span>}</MenuItem>
+            <MenuSeparator />
+            <MenuItem disabled={!proposals.openRewrite} onClick={proposals.openRewrite}>Request rewrite…</MenuItem>
+          </MenuPopup>
+        </Menu>}
       </> : null}
       documentBanner={<>
-        {isDemo && prControls.toolbar}
         {prControls.error && <p className="review-mutation-error" role="alert">{prControls.error}</p>}
+        {sourceWarning && <div className="review-source-warning">
+          <div role="alert"><strong>{sourceWarning.title}</strong><p>{sourceWarning.message}</p></div>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setSourceWarning(undefined)}>Dismiss</Button>
+        </div>}
         {proposals.ribbon}
       </>}
       document={<>
@@ -381,7 +513,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
             editing={editing} onEditBlock={blockEditing.openBlock} onDocumentPrepared={blockEditing.sync}
             proposalPreview={proposals.documentPreview}
             acceptFirstPaint={activeFile?.kind !== 'html' && firstRender.current?.id === fileId && firstRender.current.html === activeHtml}
-            threads={threads} activeThreadId={threadId} onOpenThread={openThread}
+            threads={threads} activeThreadId={threadId} draftRange={composer?.target.scope === 'newThread' && composer.target.fileId === fileId ? composer.anchor : undefined} onOpenThread={openThread}
             imageDraft={composer?.target.scope === 'image' && composer.target.fileId === fileId ? composer.target.imageAnchor : undefined}
             onImageComment={imageAnchor => openComposer({ sourceVersion: snapshot.sourceVersion,
               target: { scope: 'image', fileId, imageAnchor } })}
@@ -390,21 +522,39 @@ export function ReviewApp({ seed, files, initialPrefs }: {
         </div>
         {blockEditing.editor}
         {prototypeFiles.length > 0 && <div className="review-prototype-panel" hidden={activeFile?.kind !== 'html'}>
-          <ReviewPrototype ref={prototype} files={prototypeFiles} activeFileId={fileId} threads={snapshot.threads}
+          <ReviewPrototype ref={prototype} files={prototypeFiles} syncGeneration={prototypeSync}
+            activeFileId={fileId} activeThreadId={threadId} threads={snapshot.threads}
             inspect={inspect} onInspectChange={setInspect} complete={complete}
             onComment={selectElement} onOpenThread={openThread} onSelectionState={updatePrototypeSelection}
             onReconcile={model.requestReconcile} />
         </div>}
       </>}
-      threads={<section aria-label="Review threads" className="review-thread-list">
-        {!threads.length && <p>Click on an element to comment.</p>}
+      threads={<section ref={threadList} aria-label="Review threads" className="review-thread-list">
+        {snapshot.files.length > 1 && orderedThreads.length > 0 && <div className="review-thread-global">
+          <label htmlFor="review-thread-jump">Jump to thread</label>
+          <select id="review-thread-jump" value={threadId ?? ''} onChange={event => {
+            const destination = orderedThreads.find(thread => thread.id === event.currentTarget.value);
+            if (destination) revealThread(destination);
+          }}>
+            <option value="">Choose a thread</option>
+            {orderedThreads.map(thread => <option key={thread.id} value={thread.id}>
+              {thread.snippet || thread.text || `Comment on block ${thread.anchorStart}`} · {snapshot.files.find(file => file.id === thread.fileId)?.path ?? ''}
+            </option>)}
+          </select>
+        </div>}
+        {!threads.length && !composer && <p>Click on an element to comment.</p>}
         {threads.map(thread => {
           const open = showAll || thread.id === threadId;
           const resolution = snapshot.resolutions[thread.id];
-          const messages = [...(snapshot.replies[thread.id] ?? []).map(item => ({ ...item, author: 'Reviewer' })),
-            ...(snapshot.takes[thread.id] ?? []).map(item => ({ ...item, author: 'Agent' }))]
+          const messages = [...(snapshot.replies[thread.id] ?? []).map(item => ({ ...item, kind: 'reply', author: 'Reviewer' })),
+            ...(snapshot.takes[thread.id] ?? []).map(item => ({ ...item, kind: 'take', author: 'Agent' }))]
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-          return <article className="review-thread" key={thread.id}>
+          return <article className="review-thread" data-reviewer-thread={thread.kind === 'user' ? '' : undefined}
+            data-thread-id={thread.id} data-open={open ? '' : undefined} data-resolved={resolution ? '' : undefined}
+            key={thread.id} ref={node => {
+            if (node) threadCards.current.set(thread.id, node);
+            else threadCards.current.delete(thread.id);
+          }}>
             <button type="button" className="review-thread-heading" aria-expanded={open}
               disabled={complete} onClick={() => { setShowAll(false); setThreadId(open ? undefined : thread.id); setThreadFailure(undefined); }}>
               {thread.imageAnchor || thread.elementAnchor ? <strong>{thread.breadcrumb || thread.snippet || 'Comment'}</strong> : <>
@@ -414,52 +564,80 @@ export function ReviewApp({ seed, files, initialPrefs }: {
             </button>
             {open && <div className="review-thread-body">
               {thread.audioId && <audio controls preload="none" aria-label="Voice note" src={`/api/audio/${encodeURIComponent(thread.audioId)}`} />}
-              {thread.text && <p className="review-thread-text">{thread.text}</p>}
-              {messages.map(message => <div key={message.id} className="review-message">
+              {thread.text && (thread.kind === 'user' ? <section className="review-thread-notes" aria-label="Your notes">
+                <strong>Your notes</strong><div className="review-thread-note"><p className="review-thread-text">{thread.text}</p>
+                  <time dateTime={thread.createdAt}>{new Date(thread.createdAt).toLocaleString()}</time></div>
+              </section> : <p className="review-thread-text">{thread.text}</p>)}
+              {messages.map(message => <div key={message.id} className="review-message" data-message-kind={message.kind}>
                 <small>{message.author}</small><p className="review-thread-text">{message.text}</p>
               </div>)}
+              {activity.threadStatus(thread.id)}
               {resolution && <p>Resolved{resolution.resolvedBy ? ` by ${resolution.resolvedBy}` : ''}{resolution.decision ? `: ${resolution.decision}` : ''}</p>}
               <div className="review-thread-actions">
+                {orderedThreads.length > 1 && thread.id === threadId && <>
+                  <Button type="button" variant="ghost" size="sm" disabled={selectedThreadIndex <= 0}
+                    onClick={() => revealThread(orderedThreads[selectedThreadIndex - 1])}>Previous thread</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={selectedThreadIndex >= orderedThreads.length - 1}
+                    onClick={() => revealThread(orderedThreads[selectedThreadIndex + 1])}>Next thread</Button>
+                </>}
                 {!thread.orphaned && <Button type="button" variant="ghost" size="sm" onClick={() => jump(thread)}>Go to anchor</Button>}
                 {!complete && <>
-                  <Button type="button" size="sm" onClick={() => openComposer({ target: { scope: 'followup', threadId: thread.id }, sourceVersion: snapshot.sourceVersion })}>Reply</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => void threadMutation(() => resolution ? model.reopen(thread.id) : model.setResolved(thread.id))}>{resolution ? 'Reopen' : 'Resolve'}</Button>
+                  {resolution && <Button type="button" variant="outline" size="sm" onClick={() => void threadMutation(() => model.reopen(thread.id))}>Reopen</Button>}
                   {thread.kind !== 'prepopulated' && <Button type="button" variant="ghost-destructive" size="sm" onClick={() => void threadMutation(() => model.deleteThread(thread.id))}>Delete thread</Button>}
                 </>}
               </div>
+              {!complete && <ReviewFollowup draft={snapshot.drafts.followup[thread.id]?.text ?? ''} resolved={!!resolution}
+                cmdEnter={prefs.cmdEnterToSend !== false} onShortcutChange={cmdEnterToSend => changePrefs({ cmdEnterToSend })}
+                write={text => model.writeDraft({ scope: 'followup', threadId: thread.id }, text)}
+                submit={(text, resolve) => resolve ? model.setResolved(thread.id, text || null) : model.reply(thread.id, text)} />}
             </div>}
           </article>;
         })}
         <Fail failure={threadFailure} />
+        <ReviewThreadSelection rootRef={threadList} complete={complete} onQuote={quoteThread} />
       </section>}
+      composerAnchor={!complete && composer?.target.scope === 'newThread' && composer.target.fileId === fileId && composer.anchor
+        ? (() => doc.current?.anchorNode(composer.anchor!.startIdx) ?? null) : undefined}
       composer={composer && !complete ? <form key={composerKey} className="review-compose-form"
         onSubmit={event => { event.preventDefault(); void submit(composer); }}>
-        <label htmlFor="review-compose-text">{composer.target.scope === 'followup' ? 'Reply' : 'New comment'}</label>
-        {composer.anchor && <p className="review-compose-anchor">{composer.anchor.snippet}</p>}
+        <label htmlFor="review-compose-text">New comment</label>
+        {composer.anchor && <p className="review-compose-anchor">#{composer.anchor.startIdx} · {composer.anchor.snippet}</p>}
         {composer.element && <p className="review-compose-anchor">{composer.element.breadcrumb}</p>}
         {composer.element && prototypeStatus !== 'ready' && <p role="status">{prototypeStatus === 'stale'
           ? 'Prototype updated — checking selection…' : 'Element is gone — select it again'}</p>}
         {composer.target.scope === 'image' && <p className="review-compose-anchor">
           New {composer.target.imageAnchor.xEndPct !== undefined ? 'region' : 'point'} at {formatImagePercent(composer.target.imageAnchor.xPct)}%, {formatImagePercent(composer.target.imageAnchor.yPct)}%
         </p>}
-        <Textarea id="review-compose-text" ref={input} value={composerText} rows={3} disabled={sending}
+        <Textarea id="review-compose-text" ref={input} value={composerText} rows={3} disabled={composerSending}
+          placeholder="New comment anchored here… (Esc to cancel)"
           onChange={event => {
             setComposerText(event.currentTarget.value);
             if (composer.target.scope !== 'image') writeDraft(composer.target, event.currentTarget.value);
           }} onKeyDown={event => handleComposeKey(event, composer)} />
         <div className="review-thread-actions">
           <Button type="submit" disabled={sending || !composerText.trim() || (!!composer.element && prototypeStatus !== 'ready')}>
-            {sending ? 'Posting…' : 'Post comment'}
+            {composerSending ? 'Posting…' : 'Post comment'}
           </Button>
-          <Button type="button" variant="ghost" disabled={sending} onClick={closeComposer}>Back to document</Button>
+          <Button type="button" variant="outline" disabled={composerSending} onClick={closeComposer}>Cancel</Button>
+          <label className="review-compose-shortcut"><input type="checkbox" checked={prefs.cmdEnterToSend !== false}
+            onChange={event => changePrefs({ cmdEnterToSend: event.target.checked })} /> ⌘ Enter to send</label>
         </div>
         <Fail failure={composeFailure} />
       </form> : null} />
+    {takeNotice && <div className="review-take-notice" aria-label="Agent reply notification" role="group">
+      <button type="button" onClick={() => {
+        const thread = snapshot.threads.find(item => item.id === takeNotice.threadId);
+        if (thread) revealThread(thread);
+        dismissTake();
+      }}><strong>Agent replied</strong><span>{takeNotice.text.slice(0, 120)}{takeNotice.text.length > 120 ? '…' : ''}</span></button>
+      <button type="button" aria-label="Dismiss agent reply" onClick={dismissTake}>×</button>
+    </div>}
     <Fail failure={finishFailure} />
     {finishing && <p role="status" className="review-announcement">Finishing review</p>}
     <p role="status" aria-live="polite" className="review-announcement">{announcement}</p>
     <SettingsDialog open={settings} onClose={() => setSettings(false)} returnFocus={() => focusReturn.current} prefs={prefs}
       onChange={changePrefs} extraControls={proposals.settingsControl} />
+    {proposals.rewriteDialog}
     {prPublication.dialog}
     {!prSession && snapshot.verdictConfig && <VerdictDialog open={verdict && !complete} onClose={() => setVerdict(false)} returnFocus={() => focusReturn.current}
       config={snapshot.verdictConfig} onSubmit={finish} />}

@@ -54,7 +54,7 @@ async function connect(url) {
       if (value) return value;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    throw new Error(`Timed out waiting for ${description}: ${expression}`);
+    throw new Error(`Timed out waiting for ${description}: ${expression}; last=${JSON.stringify(await evaluate(`({version:window.__smokeSourceVersion,reads:window.__smokeStateReads,syncs:window.__smokeSyncs,alerts:[...document.querySelectorAll('[role="alert"]')].map(node=>node.textContent)})`))}`);
   };
   const click = async selector => {
     const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -88,12 +88,14 @@ try {
       const response = await originalFetch(...args);
       const url = args[0] instanceof Request ? args[0].url : args[0];
       if (new URL(url, location.href).pathname === '/api/state' && response.ok) {
-        const originalJson = response.json.bind(response);
-        response.json = async () => {
-          const snapshot = await originalJson();
+        const originalText = response.text.bind(response);
+        response.text = async () => {
+          const body = await originalText();
+          const snapshot = JSON.parse(body);
           // Let the page consume this snapshot before exposing its version to the test.
+          window.__smokeStateReads = (window.__smokeStateReads || 0) + 1;
           setTimeout(() => { window.__smokeSourceVersion = snapshot.sourceVersion; }, 0);
-          return snapshot;
+          return body;
         };
       }
       return response;
@@ -117,7 +119,7 @@ try {
     window.__smokeDropStream = () => { window.__smokeStreamDown = true; window.__smokeSocket.close(); };
     window.__smokeRestoreStream = () => { window.__smokeStreamDown = false; };
   ` });
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
   await page.send('Page.navigate', { url: discussUrl });
   const initial = await state();
   const markdownId = initial.files.find(file => file.path?.endsWith('/notes.md'))?.id;
@@ -127,33 +129,34 @@ try {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hold: false }),
   });
   assert.equal(holdResponse.status, 200, 'disable held Markdown pushes for stale-version check');
-  const markdownItem = `.file-item[data-file-id=${JSON.stringify(markdownId)}]`;
-  const htmlItem = `.file-item[data-file-id=${JSON.stringify(htmlId)}]`;
-  await page.waitFor(`!!document.querySelector(${JSON.stringify(markdownItem)}) && !!document.querySelector('#doc-content [data-anchor-idx]')`, 'markdown page');
+  const markdownItem = `.review-tree button[title=${JSON.stringify(initial.files.find(file => file.id === markdownId).path)}]`;
+  const htmlItem = `.review-tree button[title=${JSON.stringify(initial.files.find(file => file.id === htmlId).path)}]`;
+  await page.waitFor(`!!document.querySelector(${JSON.stringify(markdownItem)}) && !!document.querySelector('.review-document [data-anchor-idx]')`, 'markdown page');
   await page.waitFor(`window.__smokeSocket?.readyState === 1`, 'page event stream');
 
   async function comment(text, paragraphIndex) {
-    const paragraph = `#doc-content p[data-anchor-idx]:nth-of-type(${paragraphIndex + 1})`;
+    const paragraph = `.review-document p[data-anchor-idx]:nth-of-type(${paragraphIndex + 1})`;
     await page.waitFor(`!!document.querySelector(${JSON.stringify(paragraph)})`, 'markdown paragraph');
-    await page.click(paragraph);
-    await page.waitFor(`!!document.querySelector('.new-thread-editor textarea')`, 'markdown comment editor');
+    await page.evaluate(`document.querySelector(${JSON.stringify(paragraph)}).click()`);
+    await page.waitFor(`!!document.querySelector('#review-compose-text')`, 'markdown comment editor');
     await page.evaluate(`(() => {
-      const input = document.querySelector('.new-thread-editor textarea');
-      input.value = ${JSON.stringify(text)};
+      const input = document.querySelector('#review-compose-text');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
+    await page.waitFor(`document.querySelector('#review-compose-text')?.value === ${JSON.stringify(text)}`, 'draft input');
     const priorResponses = threadStatuses.length;
-    await page.click('.new-thread-editor .save');
+    await page.click('.review-composer button[type="submit"]');
     for (let i = 0; i < 100 && threadStatuses.length === priorResponses; i++) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.equal(threadStatuses.length, priorResponses + 1, 'one UI Save request');
-    await page.waitFor(`!!document.querySelector('.thread:not([data-thread-id^="pending-"])')`, 'saved comment');
+    await page.waitFor(`!!document.querySelector('.review-thread[data-reviewer-thread]')`, 'saved comment');
     const current = await state();
     assert.ok(current.threads.some(thread => thread.text === text && String(thread.fileId) === markdownId), `missing saved ${text}`);
     // POST /api/threads returns 200 with CreateThreadResponse, not 201.
     assert.equal(threadStatuses.at(-1), 200, `Markdown Save response for ${text}`);
-    assert.equal(await page.evaluate(`!!document.querySelector('.mutation-error')`), false, 'no 409 error UI');
+    assert.equal(await page.evaluate(`!!document.querySelector('.review-composer [role="alert"]')`), false, 'no 409 error UI');
   }
 
   await post('/api/source', { fileId: htmlId, html: html('Inactive push') });
@@ -162,9 +165,9 @@ try {
   console.log('PASS Markdown comment after inactive HTML push (200)');
 
   await page.click(htmlItem);
-  await page.waitFor(`!!document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')`, 'HTML file active');
+  await page.waitFor(`!!document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')`, 'HTML file active');
   await post('/api/source', { fileId: htmlId, html: html('Active push') });
-  await page.waitFor(`document.querySelector('.html-review:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === 'Active push'`, 'active HTML push');
+  await page.waitFor(`document.querySelector('.review-prototype-pane:not([hidden]) .prototype-frame')?.contentDocument?.querySelector('h1')?.textContent === 'Active push'`, 'active HTML push');
   await page.click(markdownItem);
   await comment('After active HTML push', 1);
   console.log('PASS Markdown comment after active HTML push (200)');
@@ -188,19 +191,19 @@ try {
     const anchors = (await state()).threads.filter(thread => String(thread.fileId) === markdownId)
       .map(thread => ({ threadId: thread.id, anchorStart: thread.anchorStart, anchorEnd: thread.anchorEnd }));
     await post('/api/source', { fileId: markdownId, markdown: `${originalMarkdown}\nAgent update.\n`, threadAnchors: anchors });
-    const paragraph = '#doc-content p[data-anchor-idx]:nth-of-type(4)';
+    const paragraph = '.review-document p[data-anchor-idx]:nth-of-type(4)';
     await page.waitFor(`!!document.querySelector(${JSON.stringify(paragraph)})`, 'fourth markdown paragraph');
-    await page.click(paragraph);
-    await page.waitFor(`!!document.querySelector('.new-thread-editor textarea')`, 'stale comment editor');
+    await page.evaluate(`document.querySelector(${JSON.stringify(paragraph)}).click()`);
+    await page.waitFor(`!!document.querySelector('#review-compose-text')`, 'stale comment editor');
     await page.evaluate(`(() => {
-      const input = document.querySelector('.new-thread-editor textarea');
-      input.value = 'Must reject missed Markdown update';
+      const input = document.querySelector('#review-compose-text');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Must reject missed Markdown update');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await page.click('.new-thread-editor .save');
+    await page.click('.review-composer button[type="submit"]');
     for (let i = 0; i < 100 && threadStatuses.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(threadStatuses.at(-1), 409, 'missed Markdown update remains stale');
-    await page.waitFor(`!!document.querySelector('.new-thread-editor .mutation-error')`, 'visible stale save error');
+    await page.waitFor(`!!document.querySelector('.review-composer [role="alert"]')`, 'visible stale save error');
     assert.ok(!(await state()).threads.some(thread => thread.text === 'Must reject missed Markdown update'));
   } finally {
     await page.evaluate(`window.__smokeRestoreStream()`);

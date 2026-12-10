@@ -2,6 +2,7 @@
 // The Rust fixture owns the loopback relay, launches an isolated copied CLI,
 // and forwards browser HTTP over real publisher RequestFrame/ResponseFrame.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { launchBrowser } from './fixtures/launch-browser.mjs';
 
@@ -37,26 +38,26 @@ async function trackSocket(context) {
 }
 
 test('two shared viewers receive the seeded page, draft, live take, and terminal Done', async () => {
-  const preview = endpoint(publicUrl, '/?ui=next');
+  const viewer = endpoint(publicUrl, '/');
   // Use the bound listener for Node probes; Chromium opens the actual shared
   // origin. This avoids depending on the OS resolver for *.localhost in Node.
-  const seeded = await fetch(endpoint(relayUrl, '/?ui=next'));
-  const bytes = (await seeded.arrayBuffer()).byteLength;
+  const seeded = await fetch(endpoint(relayUrl, '/'));
+  const html = Buffer.from(await seeded.arrayBuffer());
+  const bytes = html.length;
   assert.equal(seeded.status, 200);
   assert.ok(bytes > 200_000, `seeded multi-file page too small: ${bytes}`);
   assert.ok(bytes <= maxResponseBytes, `seeded page is ${bytes} bytes; relay limit is ${maxResponseBytes}`);
-  const legacy = await (await fetch(endpoint(relayUrl, '/'))).text();
-  assert.match(legacy, /data-prism-theme="light"/, 'the ordinary shared URL remains legacy');
+  assert.ok(html.includes('<div id="root"'), 'the shared root serves the bundled review UI');
   console.log(`shared seeded HTML: ${bytes} bytes (protocol limit ${maxResponseBytes})`);
 
   const browser = await launchBrowser();
   try {
-    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, acceptDownloads: true });
     const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     for (const context of [phone, desktop]) {
       await trackSocket(context);
       await context.route('**/*', route => {
-        if (new URL(route.request().url()).origin === preview.origin) return route.continue();
+        if (new URL(route.request().url()).origin === viewer.origin) return route.continue();
         return route.abort(); // No production network or CDN requests.
       });
     }
@@ -67,10 +68,12 @@ test('two shared viewers receive the seeded page, draft, live take, and terminal
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     peer.on('pageerror', error => errors.push(error.message));
-    const responses = await Promise.all([page.goto(preview.href), peer.goto(preview.href)]);
+    const responses = await Promise.all([page.goto(viewer.href), peer.goto(viewer.href)]);
     assert.deepEqual(responses.map(response => response.status()), [200, 200]);
     await page.getByRole('heading', { name: 'First file' }).waitFor();
     await peer.getByRole('heading', { name: 'First file' }).waitFor();
+    await page.getByRole('link', { name: 'Download file' }).waitFor();
+    await peer.getByRole('link', { name: 'Download file' }).waitFor();
     await waitUntil(async () => (await page.evaluate(() => window.__sharedSockets)).includes('open') &&
       (await peer.evaluate(() => window.__sharedSockets)).includes('open'), 'both shared sockets');
     const files = page.getByRole('button', { name: 'Files', exact: true });
@@ -84,6 +87,11 @@ test('two shared viewers receive the seeded page, draft, live take, and terminal
     const state = await json(localUrl, '/api/state');
     const checklist = state.files.find(file => file.path.endsWith('checklist.md'));
     assert.ok(checklist);
+    const downloadLink = page.getByRole('link', { name: 'Download file' });
+    assert.equal(await downloadLink.getAttribute('href'), `/api/files/${encodeURIComponent(checklist.id)}/download`);
+    const [download] = await Promise.all([page.waitForEvent('download'), downloadLink.click()]);
+    assert.equal(download.suggestedFilename(), 'checklist.md');
+    assert.deepEqual(await readFile(await download.path()), Buffer.from('# Release checklist\n\nCheck the installed binary.\n'));
     await waitUntil(async () => {
       const snapshot = await json(localUrl, '/api/state');
       return Object.values(snapshot.drafts.newThread).some(draft => draft.text === comment);
@@ -102,6 +110,7 @@ test('two shared viewers receive the seeded page, draft, live take, and terminal
     assert.equal(created.fileId, checklist.id);
     assert.equal(created.anchorStart, 2);
     await peer.getByRole('button', { name: 'checklist.md' }).last().click();
+    assert.equal(await peer.getByRole('link', { name: 'Download file' }).getAttribute('href'), `/api/files/${encodeURIComponent(checklist.id)}/download`);
     await peer.getByRole('button', { name: /#2 Check the installed binary/ }).click();
     await peer.getByText(comment, { exact: true }).waitFor();
     const take = await fetch(endpoint(localUrl, `/api/threads/${created.id}/takes`), {
@@ -112,6 +121,7 @@ test('two shared viewers receive the seeded page, draft, live take, and terminal
     await page.getByRole('button', { name: 'Close Threads' }).click();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await peer.getByText('Review complete', { exact: true }).waitFor();
+    await Promise.all([page, peer].map(tab => tab.getByRole('link', { name: 'Download file' }).waitFor({ state: 'hidden' })));
     assert.ok((await peer.evaluate(() => window.__sharedSockets)).includes(4410), 'peer receives relay terminal close only after CliMessage::Done');
     assert.deepEqual(errors, []);
     await phone.close();

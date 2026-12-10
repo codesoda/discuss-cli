@@ -5253,7 +5253,10 @@ async fn get_root_seeds_rendered_files_and_file_metadata_for_multi_file_sessions
     assert!(body.contains(r#"\"files\":"#) || body.contains(r#""files":"#));
     assert!(body.contains(r#""path":"beta.md"#));
     assert!(body.contains(r#""kind":"diff"#));
-    assert!(body.contains(r#"id="file-sidebar""#));
+    assert!(body.contains(r#"id="root""#));
+    assert!(body.contains("<script type=\"module\""));
+    assert!(!body.contains("https://unpkg.com/prismjs@"));
+    assert_eq!(body, response_body(&get_path(addr, "/?ui=next").await));
 
     shutdown_tx.send(()).expect("send shutdown signal");
     timeout(Duration::from_secs(1), server)
