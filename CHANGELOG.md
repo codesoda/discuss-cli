@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Config load errors no longer print a `transcription_command` value.
 - Updated the bundled Mermaid renderer to 12.4.1 to address advisories affecting the previous version. The renderer loads from Discuss only when a review displays a Mermaid diagram.
+- **HTML threads show a short label** — the sidebar now shows just the clicked element and its text, like `div.step (4) “2 · After skip 3”`, on one line. The CSS selector and full page path no longer crowd the thread header. Agents still get both in the thread payload.
 
 ## [0.14.0] - 2026-12-07
 

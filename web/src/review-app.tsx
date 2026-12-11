@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { reviewJson, ReviewApiError } from './review-api';
 import { useReviewActivity } from './review-activity';
-import { formatImagePercent, selectorDraftAnchor, type ElementAnchor, type ImageAnchor } from './review-anchors';
+import { formatImagePercent, selectorDraftAnchor, shortElementLabel, type ElementAnchor, type ImageAnchor } from './review-anchors';
 import { SettingsDialog, VerdictDialog, type ReviewPreferences } from './review-dialogs';
 import { ReviewDocument, type DocumentAnchor, type ReviewDocumentHandle } from './review-document';
 import { useReviewEditing } from './review-editing';
@@ -557,7 +557,8 @@ export function ReviewApp({ seed, files, initialPrefs }: {
           }}>
             <button type="button" className="review-thread-heading" aria-expanded={open}
               disabled={complete} onClick={() => { setShowAll(false); setThreadId(open ? undefined : thread.id); setThreadFailure(undefined); }}>
-              {thread.imageAnchor || thread.elementAnchor ? <strong>{thread.breadcrumb || thread.snippet || 'Comment'}</strong> : <>
+              {thread.elementAnchor ? <strong className="review-element-label">{shortElementLabel(thread.breadcrumb, thread.elementAnchor) || thread.snippet || 'Comment'}</strong>
+                : thread.imageAnchor ? <strong>{thread.breadcrumb || thread.snippet || 'Comment'}</strong> : <>
                 <strong>#{thread.anchorStart}{thread.anchorEnd !== thread.anchorStart ? `–${thread.anchorEnd}` : ''}</strong> {thread.snippet || 'Comment'}
               </>}
               {resolution && <small>Resolved</small>}
@@ -602,7 +603,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
         onSubmit={event => { event.preventDefault(); void submit(composer); }}>
         <label htmlFor="review-compose-text">New comment</label>
         {composer.anchor && <p className="review-compose-anchor">#{composer.anchor.startIdx} · {composer.anchor.snippet}</p>}
-        {composer.element && <p className="review-compose-anchor">{composer.element.breadcrumb}</p>}
+        {composer.element && <p className="review-compose-anchor review-element-label">{shortElementLabel(composer.element.breadcrumb, composer.element.anchor)}</p>}
         {composer.element && prototypeStatus !== 'ready' && <p role="status">{prototypeStatus === 'stale'
           ? 'Prototype updated — checking selection…' : 'Element is gone — select it again'}</p>}
         {composer.target.scope === 'image' && <p className="review-compose-anchor">

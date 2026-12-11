@@ -56,7 +56,7 @@ jobs:
           npm ci --prefix web
           npm --prefix web run check:siteplane
           npm --prefix web run check:drift
-          node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs web/tests/review-pr-state.test.mjs web/tests/review-pr-publication.test.mjs web/tests/review-activity.test.mjs web/tests/review-thread-selection.test.mjs
+          node --test web/tests/session-sync.test.mjs web/tests/review-drafts.test.mjs web/tests/review-model.test.mjs web/tests/review-pr-state.test.mjs web/tests/review-pr-publication.test.mjs web/tests/review-activity.test.mjs web/tests/review-thread-selection.test.mjs web/tests/review-anchors.test.mjs
 
       - uses: actions/cache@v4
         if: runner.os == 'Linux'
