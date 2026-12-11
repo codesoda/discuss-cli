@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from './siteplane/components/button';
 import { Textarea } from './siteplane/components/textarea';
 
+const SHORTCUT_MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '\u2318' : 'Ctrl+';
+const RESOLVE_SHORTCUT = `${SHORTCUT_MOD}\u21e7\u21a9`;
+
 export function ReviewFollowup({ draft, resolved, cmdEnter, onShortcutChange, write, submit }: {
   draft: string;
   resolved: boolean;
@@ -57,13 +60,21 @@ export function ReviewFollowup({ draft, resolved, cmdEnter, onShortcutChange, wr
     <form className="review-followup" hidden={resolved} onSubmit={onSubmit}>
       <Textarea data-followup-input="" aria-label="Add note" placeholder="Add note — or leave blank and press Resolve" rows={2}
         value={text} disabled={busy} onChange={event => change(event.currentTarget.value)} onKeyDown={event => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey || event.altKey) return;
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.altKey) return;
+          if (event.shiftKey) {
+            if (event.metaKey || event.ctrlKey) { event.preventDefault(); void send(true); }
+            return;
+          }
           if (!cmdEnter || event.metaKey || event.ctrlKey) { event.preventDefault(); void send(false); }
         }} />
       <div className="review-thread-actions">
-        <Button type="submit" size="sm" disabled={busy || !text.trim()}>Save</Button>
+        <Button type="submit" size="sm" disabled={busy || !text.trim()}
+          aria-keyshortcuts={cmdEnter ? 'Meta+Enter Control+Enter' : 'Enter'}>
+          Save <kbd aria-hidden="true">{cmdEnter ? SHORTCUT_MOD : ''}{'\u21a9'}</kbd>
+        </Button>
         <Button type="button" size="sm" className="review-followup-resolve" variant="outline" disabled={busy}
-          onClick={() => void send(true)}>Resolve <span aria-hidden="true">✓</span></Button>
+          aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter" title={`Resolve (${RESOLVE_SHORTCUT})`}
+          onClick={() => void send(true)}>Resolve <span aria-hidden="true">✓</span> <kbd aria-hidden="true">{RESOLVE_SHORTCUT}</kbd></Button>
         {text && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => change('')}>Clear</Button>}
         <label className="review-compose-shortcut"><input type="checkbox" checked={cmdEnter}
           onChange={event => onShortcutChange(event.target.checked)} /> ⌘ Enter to send</label>

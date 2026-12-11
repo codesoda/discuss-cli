@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `discuss help` groups common tasks, including ways to share and manage settings.
 - **Download file** in the review toolbar saves the file you are reading, with its current content and its own name. It follows the file you switch to, and it works in a shared review. A diff pane downloads as `<name>.diff`, and piped input as `stdin.md`.
+- Thread cards show keyboard shortcuts on **Save** and **Resolve**. Save follows the Enter-to-send setting, and `⌘⇧↵` (`Ctrl+Shift+Enter`) resolves the thread from the note box.
 - `discuss config` shows effective settings and sources. `set` and `unset` edit user or project settings while keeping other keys and comments.
 
 ### Changed
