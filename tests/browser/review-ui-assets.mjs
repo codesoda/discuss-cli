@@ -126,6 +126,116 @@ test('a copied binary serves bundled highlighting and Mermaid without external r
   });
 });
 
+test('the packaged Mermaid renderer draws architecture, mindmap, and ELK without a network fallback', async () => {
+  const markdown = `# Offline diagrams
+
+\`\`\`mermaid
+architecture-beta
+  group api(cloud)[API]
+  service db(database)[Database] in api
+  service gateway(server)[Gateway] in api
+  db:L -- R:gateway
+\`\`\`
+
+\`\`\`mermaid
+mindmap
+  root((Review plan))
+    Draft feedback
+\`\`\`
+
+\`\`\`mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+  A[ELK start] --> B[ELK finish]
+\`\`\`
+`;
+  await withReview({ 'offline-diagrams.md': markdown }, [], async (browser, url) => {
+    const page = await browser.newPage();
+    const offOrigin = [];
+    const scripts = [];
+    const errors = [];
+    const fallbacks = [];
+    // Mermaid's default log level hides warnings. Expose them in the test so a
+    // valid SVG from Dagre cannot pass as a successful ELK render.
+    await page.addInitScript(() => {
+      let renderer;
+      Object.defineProperty(window, 'mermaid', {
+        configurable: true,
+        get: () => renderer,
+        set(value) {
+          const initialize = value.initialize;
+          value.initialize = options => {
+            window.__mermaidWarningLevelSet = true;
+            return initialize({ ...options, logLevel: 'warn' });
+          };
+          renderer = value;
+        },
+      });
+    });
+    page.on('console', message => {
+      const text = message.text();
+      if (/layout algorithm .* is not registered|falling back to dagre/i.test(text)) fallbacks.push(text);
+    });
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => {
+      const request = route.request();
+      const target = new URL(request.url());
+      if (target.origin !== url.origin) {
+        offOrigin.push(target.href);
+        return route.abort();
+      }
+      if (request.resourceType() === 'script') scripts.push(target.pathname);
+      return route.continue();
+    });
+    await page.goto(url.href);
+    const diagrams = page.locator('#doc-content pre[data-mermaid="rendered"] > svg');
+    await diagrams.filter({ hasText: 'Database' }).waitFor();
+    await diagrams.filter({ hasText: 'Review plan' }).waitFor();
+    const elk = diagrams.filter({ hasText: 'ELK finish' });
+    await elk.waitFor();
+    assert.equal(await page.evaluate(() => window.__mermaidWarningLevelSet), true);
+    assert.equal(await elk.getAttribute('data-layout-fallback'), null);
+    assert.deepEqual(fallbacks, [], 'Mermaid must use the requested layout rather than fall back');
+    assert.equal(await diagrams.count(), 3);
+    assert.deepEqual(scripts, ['/assets/mermaid.min.js']);
+    assert.deepEqual(offOrigin, []);
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('the packaged Mermaid renderer loads only when a diagram appears and is reused', async () => {
+  const initial = '# Plain Markdown\n';
+  const diagram = '# Diagrams\n\n```mermaid\nsequenceDiagram\n  Alice->>Bob: Review this\n```\n\n```mermaid\nflowchart LR\n  A[Read] --> B[Review]\n```\n';
+  await withReview({ 'plain.md': initial, 'diagrams.md': diagram }, [], async (browser, url) => {
+    const page = await browser.newPage();
+    const assets = [];
+    await page.route('**/*', route => {
+      const request = new URL(route.request().url());
+      if (request.origin !== url.origin) return route.abort();
+      if (request.pathname === '/assets/mermaid.min.js') assets.push(request.pathname);
+      return route.continue();
+    });
+    await page.goto(url.href, { waitUntil: 'load' });
+    await page.getByRole('heading', { name: 'Plain Markdown' }).waitFor();
+    assert.deepEqual(assets, [], 'plain reviews do not load Mermaid even when another file has diagrams');
+    const files = page.getByRole('navigation', { name: 'Files' });
+    const diagrams = files.getByRole('button', { name: /diagrams\.md/ });
+    const svgs = page.locator('#doc-content pre[data-mermaid="rendered"] svg');
+    for (let i = 0; i < 2; i++) {
+      await diagrams.click();
+      await svgs.filter({ hasText: 'Review this' }).waitFor();
+      await svgs.filter({ hasText: 'Read' }).waitFor();
+      assert.equal(await svgs.count(), 2);
+      assert.deepEqual(assets, ['/assets/mermaid.min.js']);
+      await files.getByRole('button', { name: /plain\.md/ }).click();
+      await page.getByRole('heading', { name: 'Plain Markdown' }).waitFor();
+    }
+  });
+});
+
 test('desktop document outline and anchored composer retain the original layout in both themes', async () => {
   const body = '# Reading fixture\n\nFirst paragraph.\n\n## Rotate with a draft\n\nA paragraph to comment on.\n';
   await withReview({ 'notes.md': body, 'checklist.md': '# Checklist\n' }, [], async (browser, url) => {

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Config load errors no longer print a `transcription_command` value.
+- Updated the bundled Mermaid renderer to 12.4.1 to address advisories affecting the previous version. The renderer loads from Discuss only when a review displays a Mermaid diagram.
 
 ## [0.14.0] - 2026-12-07
 
