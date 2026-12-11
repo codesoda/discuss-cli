@@ -579,6 +579,13 @@ async fn a_remote_browser_can_load_the_page_and_read_state() {
 
     let script = shared.publisher.get("/assets/mermaid-shim.js").await;
     assert_eq!(script.status, 200);
+
+    let renderer = shared.publisher.get("/assets/mermaid.min.js").await;
+    assert_eq!(renderer.status, 200);
+    assert!(
+        renderer.text() == discuss::assets::mermaid_js(),
+        "the full embedded renderer must cross the relay unchanged"
+    );
 }
 
 #[tokio::test]

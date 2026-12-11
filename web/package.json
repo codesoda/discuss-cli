@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build && node scripts/check-artifact.mjs",
+    "build": "npm run typecheck && vite build && node scripts/package-mermaid.mjs && node scripts/check-artifact.mjs",
     "check:siteplane": "node scripts/check-siteplane.mjs",
     "check:artifact": "node scripts/check-artifact.mjs",
     "check:drift": "node scripts/check-drift.mjs"
@@ -32,6 +32,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
+    "mermaid": "12.4.1",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "7.3.8",
