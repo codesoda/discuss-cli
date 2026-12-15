@@ -247,19 +247,9 @@ async function run() {
   await topEval(`document.querySelector('.review-pr-viewed input').click()`);
   await waitFor(() => topEval(`document.querySelector('.review-tree button[aria-label^=${JSON.stringify(firstDiff)}]')?.getAttribute('aria-label').includes('viewed') && document.querySelector('.review-tree button[aria-current="page"]')?.getAttribute('aria-label') !== ${JSON.stringify(firstDiff)}`), 'Viewed eye and next-unviewed progression');
 
+  const prShot = await capture(cdp, 'demo-pr-discussion.png');
   await topEval(`document.querySelector('#finish-review').click()`);
-  await waitFor(() => topEval(`!!document.querySelector('#pr-review-summary') && document.querySelector('.review-pr-publication')?.textContent.includes('Simulate demo PR review')`), 'PR Finish Review editor');
-  await topEval(`(() => {
-    const summary=document.querySelector('#pr-review-summary'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(summary, summary.value + ' Browser-verified edit.'); summary.dispatchEvent(new Event('input',{bubbles:true}));
-    const include=document.querySelector('.review-pr-item input[type="checkbox"]:not(:disabled)'); if (include && !include.checked) include.click();
-    [...document.querySelectorAll('.review-pr-publication button')].find(button => button.textContent.trim() === 'Preview').click(); return true;
-  })()`);
-  await waitFor(() => topEval(`document.querySelector('[data-testid="pr-preview-gfm"]')?.textContent.includes('Browser-verified edit.') && [...document.querySelectorAll('.review-pr-publication button')].some(button => button.textContent === 'OK — Simulate locally')`), 'exact GFM confirmation');
-  const gfm = await topEval(`document.querySelector('[data-testid="pr-preview-gfm"]').textContent`);
-  if (!gfm.includes('Action: COMMENT') || !gfm.includes('Reply to review thread 900003')) throw new Error(`Unexpected exact GFM: ${gfm}`);
-  const prShot = await capture(cdp, 'demo-pr-confirmation.png');
-  await topEval(`[...document.querySelectorAll('.review-pr-publication button')].find(button => button.textContent === 'OK — Simulate locally').click()`);
-  await waitFor(() => topEval(`document.querySelector('#done-banner').textContent.includes('Demo publication simulated locally') && document.querySelector('#done-banner').textContent.includes('Nothing was sent to GitHub')`), 'demo-only publication result');
+  await waitFor(() => topEval(`document.querySelector('#done-banner')?.textContent.includes('Review complete')`), 'PR review completion');
   const resultShot = await capture(cdp, 'demo-pr-result.png');
 
   if (cdp.runtimeErrors.length) throw new Error(`Browser runtime errors: ${cdp.runtimeErrors.join('; ')}`);
@@ -273,8 +263,7 @@ async function run() {
     scenariosDiscoverable: true,
     prNestedFiles: true,
     prViewedProgression: true,
-    prExactGfm: true,
-    prLocalSimulation: true,
+    prReviewComplete: true,
     localAssetsAndApi: true,
     localSpaRoutes: true,
     localElementAnchorMarkerAndTake: true,

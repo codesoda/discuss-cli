@@ -51,6 +51,6 @@ export function ReviewDemo({ scenarios, demoPr = false }: {
       {options.map(link => <option key={link.id} value={link.url} data-demo-scenario={link.id}
         title={link.description}>{labels[link.id] ?? link.label}</option>)}
     </select>
-    {demoPr && <span id="demo-notice">Synthetic example · publishing disabled</span>}
+    {demoPr && <span id="demo-notice">Synthetic example · offline discussion</span>}
   </div>;
 }

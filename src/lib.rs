@@ -111,7 +111,13 @@ where
         return config_cli::run(config_args);
     }
 
-    if matches!(&command, Some(cli::Commands::Pr(_))) {
+    // PR also accepts these flags after the URL. As with the top-level
+    // flags, the last explicit choice overrides earlier settings.
+    let mut share_override = (share || no_share).then_some(share);
+    if let Some(cli::Commands::Pr(pr)) = &command {
+        if pr.share || pr.no_share {
+            share_override = Some(pr.share);
+        }
         if !files.is_empty() {
             return Err(DiscussError::ConfigError {
                 message: "`discuss pr` does not accept positional files".to_string(),
@@ -130,11 +136,7 @@ where
         auto_open: no_open.then_some(false),
         history_dir,
         no_save: no_save.then_some(true),
-        share: if no_share {
-            Some(false)
-        } else {
-            share.then_some(true)
-        },
+        share: share_override,
         ..ConfigOverrides::default()
     })?;
     init_tracing(&config)?;
@@ -164,7 +166,6 @@ where
         }
         Some(cli::Commands::Config(_)) => unreachable!("`discuss config` returns before this"),
         Some(cli::Commands::Pr(pr_args)) => {
-            refuse_sharing(&config, "a pull request review")?;
             let identity = pr::GithubPrUrl::parse(&pr_args.url)?;
             Box::pin(run_pr_session(identity, pr_args.unified, &config, shutdown)).await
         }
@@ -221,13 +222,24 @@ where
     let mut app_state = AppState::for_process()
         .with_source(source)
         .with_pr_session(identity.clone(), secret.clone())
-        .with_direct_pr_publication()
-        .with_transcription_command(config.transcription_command.clone())
+        .with_transcription_command(if config.share {
+            None
+        } else {
+            config.transcription_command.clone()
+        })
         .with_no_save(config.no_save)
         .with_idle_timeout_secs(config.idle_timeout_secs);
     if let Some(history_dir) = config.history_dir.clone() {
         app_state = app_state.with_history_dir(history_dir);
     }
+    let shared = if config.share {
+        let session = relay::register(&config.relay_url).await?;
+        let details = SharedStartup::new(&session, config);
+        app_state = app_state.with_relay(session);
+        Some(details)
+    } else {
+        None
+    };
     let emitter = app_state.emitter.clone();
     let ready_state = app_state.clone();
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port.unwrap_or(0)));
@@ -244,8 +256,9 @@ where
                 import_body,
                 files_count,
                 unified,
+                shared,
             },
-            config.auto_open,
+            config.auto_open && !config.share,
         ),
     )
     .await
@@ -267,6 +280,7 @@ struct PrStartup {
     import_body: Vec<u8>,
     files_count: usize,
     unified: u32,
+    shared: Option<SharedStartup>,
 }
 
 fn pr_session_ready_callback(
@@ -277,20 +291,15 @@ fn pr_session_ready_callback(
 ) -> impl FnOnce(SocketAddr) {
     move |listening_addr| {
         let url = launch::loopback_url(listening_addr);
-        app_state.set_pr_base_url(url.clone());
         let started_at = Utc::now();
         let import_url = format!("{url}/api/pr/import");
         let mut endpoints = launch::session_endpoints(&url);
         endpoints["prImport"] = serde_json::json!(import_url);
-        endpoints["prSummary"] = serde_json::json!(format!("{url}/api/pr/summary"));
-        endpoints["prPublicationResult"] =
-            serde_json::json!(format!("{url}/api/pr/publication-result"));
-        let instructions = pr::agent_instructions().replace("<SESSION_SECRET>", &startup.secret);
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "url": url,
             "apiBaseUrl": url,
             "endpoints": endpoints,
-            "agentInstructions": instructions,
+            "agentInstructions": pr::agent_instructions(),
             "mode": "pr",
             "prUrl": startup.identity.canonical_url(),
             "prSessionSecret": startup.secret,
@@ -300,6 +309,9 @@ fn pr_session_ready_callback(
             "files_count": startup.files_count,
             "started_at": started_at.to_rfc3339(),
         });
+        if let Some(shared) = &startup.shared {
+            payload["publicUrl"] = serde_json::json!(shared.public_url);
+        }
         if let Err(error) = emitter.emit(&Event {
             kind: EventKind::SessionStarted,
             at: started_at,
@@ -319,6 +331,9 @@ fn pr_session_ready_callback(
             launch::announce_listening(&mut io::stderr(), &launcher, &url, auto_open)
         {
             tracing::warn!(%url, error = %error, "failed to write listening URL to stderr");
+        }
+        if let Some(shared) = startup.shared {
+            shared.announce();
         }
     }
 }
@@ -420,7 +435,7 @@ where
         (
             "pr",
             "Example PR",
-            "Private-first review with synthetic GitHub data",
+            "Discuss a pull request with synthetic GitHub data",
             &pr_url,
         ),
         (
@@ -468,13 +483,11 @@ where
             }],
         })
         .with_pr_session(pr_identity, pr_secret.clone())
-        .with_demo_pr_execution()
         .with_completion_scope("demo-pr")
         .with_demo_scenarios(links_for("pr"))
         .with_offline_demo()
         .with_no_save(true)
         .with_idle_timeout_secs(0);
-    pr_state.set_pr_base_url(pr_url.clone());
 
     let local_state = AppState::for_process()
         .with_shared_demo_lifecycle(&tour_state)
@@ -719,14 +732,7 @@ where
         .with_idle_timeout_secs(config.idle_timeout_secs);
     let ready_details = match relay_session {
         Some(session) => {
-            let details = SessionReadyDetails::Shared(SharedStartup {
-                public_url: session.public_url.clone(),
-                relay_url: config.relay_url.clone(),
-                enabled_by: config
-                    .share_source
-                    .map(config::ShareSource::describe)
-                    .unwrap_or("share"),
-            });
+            let details = SessionReadyDetails::Shared(SharedStartup::new(&session, config));
             app_state = app_state.with_relay(session);
             details
         }
@@ -767,7 +773,7 @@ fn refuse_sharing(config: &Config, what: &str) -> Result<()> {
     if config.share_source == Some(config::ShareSource::Cli) {
         return Err(DiscussError::ConfigError {
             message: format!(
-                "--share cannot be used with {what} - only Markdown, diff and image reviews can be shared"
+                "--share cannot be used with {what} - only Markdown, diff, image and pull request reviews can be shared"
             ),
         });
     }
@@ -786,6 +792,26 @@ struct SharedStartup {
     public_url: String,
     relay_url: String,
     enabled_by: &'static str,
+}
+
+impl SharedStartup {
+    fn new(session: &relay::RelaySession, config: &Config) -> Self {
+        Self {
+            public_url: session.public_url.clone(),
+            relay_url: config.relay_url.clone(),
+            enabled_by: config
+                .share_source
+                .map(config::ShareSource::describe)
+                .unwrap_or("share"),
+        }
+    }
+
+    fn announce(&self) {
+        eprintln!(
+            "shared review: {} - anyone with this link can take part; the session passes through {} ({})",
+            self.public_url, self.relay_url, self.enabled_by
+        );
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -995,10 +1021,7 @@ fn session_ready_callback(
             );
         }
         if let Some(shared) = shared {
-            eprintln!(
-                "shared review: {} - anyone with this link can take part; the session passes through {} ({})",
-                shared.public_url, shared.relay_url, shared.enabled_by
-            );
+            shared.announce();
         }
     }
 }

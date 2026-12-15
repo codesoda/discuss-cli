@@ -63,11 +63,7 @@ use pages::{
     get_api_events, get_api_file_download, get_api_file_raw, get_api_state, get_api_version,
     get_api_ws, get_discuss_inspect_js, get_mermaid_js, get_mermaid_shim_js, get_root,
 };
-use pr::{
-    delete_api_pr_file_viewed, get_api_pr_draft, post_api_pr_cancel, post_api_pr_confirm,
-    post_api_pr_draft, post_api_pr_file_viewed, post_api_pr_import, post_api_pr_prepare,
-    post_api_pr_publication_result, post_api_pr_publish, post_api_pr_summary,
-};
+use pr::{delete_api_pr_file_viewed, post_api_pr_file_viewed, post_api_pr_import};
 use prefs::post_api_prefs;
 use proposals::{
     get_api_proposals, post_api_proposal_accept, post_api_proposal_discard, post_api_proposals,
@@ -317,29 +313,12 @@ fn build_router(app_state: AppState) -> Router {
             "/api/pr/files/{id}/viewed",
             post(post_api_pr_file_viewed).delete(delete_api_pr_file_viewed),
         )
-        .route("/api/pr/prepare", post(post_api_pr_prepare))
-        .route("/api/pr/summary", post(post_api_pr_summary))
-        .route(
-            "/api/pr/draft",
-            get(get_api_pr_draft).post(post_api_pr_draft),
-        )
-        .route("/api/pr/confirm", post(post_api_pr_confirm))
-        .route("/api/pr/cancel", post(post_api_pr_cancel))
-        .route("/api/pr/publish", post(post_api_pr_publish))
-        .route(
-            "/api/pr/publication-result",
-            post(post_api_pr_publication_result),
-        )
         .route("/files/{id}", get(get_html_file))
         .route("/files/{id}/assets/{*path}", get(get_html_asset))
         .route("/assets/mermaid.min.js", get(get_mermaid_js))
         .route("/assets/mermaid-shim.js", get(get_mermaid_shim_js))
         .route("/assets/discuss-inspect.js", get(get_discuss_inspect_js))
         .route_layer(middleware::from_fn(reject_cross_origin_mutations))
-        .route_layer(middleware::from_fn_with_state(
-            app_state.clone(),
-            reject_pr_thread_mutations,
-        ))
         .route_layer(middleware::from_fn_with_state(
             app_state.clone(),
             reject_during_shutdown,
@@ -438,21 +417,6 @@ fn loopback_origin_from_host(host: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-async fn reject_pr_thread_mutations(
-    AxumState(app_state): AxumState<AppState>,
-    request: Request<Body>,
-    next: Next,
-) -> Response {
-    if request.uri().path().starts_with("/api/threads") && app_state.pr_mutations_locked() {
-        return api_error_response(
-            StatusCode::CONFLICT,
-            "pr_publication_locked",
-            "thread mutations are disabled while PR publication is pending or complete",
-        );
-    }
-    next.run(request).await
-}
-
 async fn reject_during_shutdown(
     AxumState(app_state): AxumState<AppState>,
     request: Request<Body>,
@@ -469,18 +433,15 @@ async fn reject_during_shutdown(
         *request.method(),
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    // A successful PR result remains visible for two seconds before shared
-    // demo shutdown. Freeze every scenario during that grace period. The
-    // Done and the authenticated publication-result callback may retry local
-    // transcript emission after failure; their finalization claims still
-    // reject a different demo scenario owner.
+    // Freeze all scenarios during finalization. Done arbitrates retries
+    // across demo scenarios and preferences remain editable after completion.
     if app_state.done_started()
         && !read_only
         && !matches!(
             request.uri().path(),
             // Preferences are browser chrome, not review state: the reviewer
             // can still flip the theme on a completed session.
-            "/api/done" | "/api/pr/publication-result" | "/api/prefs"
+            "/api/done" | "/api/prefs"
         )
     {
         return api_error_response(

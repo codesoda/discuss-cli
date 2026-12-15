@@ -19,7 +19,10 @@ async function boot() {
     if (!Array.isArray(seed.files) || !Array.isArray(seed.threads)) throw new Error('Review state is invalid.');
     const rendered = page.__DISCUSS_RENDERED_FILES__;
     // PR import can finish between the server's state snapshot and HTML rendering.
-    if (!Array.isArray(rendered) || seed.files.some(file => !rendered.some(item => item.id === file.id))) {
+    // A loading seed can reference a placeholder replaced by the imported files.
+    // Mount so the socket snapshot can trigger the reload with a consistent seed.
+    if (!Array.isArray(rendered) || (seed.prSession?.phase !== 'loading'
+      && seed.files.some(file => !rendered.some(item => item.id === file.id)))) {
       throw new Error('Rendered review files are missing.');
     }
     root.render(<ReviewApp seed={seed} files={rendered} initialPrefs={page.__DISCUSS_PREFS__} />);

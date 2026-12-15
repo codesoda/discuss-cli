@@ -118,8 +118,7 @@ async function openScenario(page, server, key) {
   const url = key === 'tour' ? server.url : key === 'pr' ? server.payload.examplePrUrl : server.payload.localAppReviewUrl;
   if (key === 'pr') await waitForPr(server);
   await page.goto(url);
-  // The select is static HTML; its options appear once the demo state loads.
-  await page.waitForSelector('#demo-scenarios option', { state: 'attached', timeout: 15000 });
+  await page.getByRole('combobox', { name: 'Demo scenario' }).waitFor({ timeout: 15000 });
   await sleep(1000); // Video pacing only: let the viewer see the page settle.
 }
 
@@ -133,40 +132,36 @@ async function scene02() {
 async function scene03() {
   const server = await startServer(); const { page, finish } = await newScene();
   await openScenario(page, server, 'pr');
-  await page.waitForSelector('.file-item[title="src/payments/retry.ts"]');
-  await sleep(1300); await moveClick(page, page.locator('.file-item[title="src/payments/retry.ts"]'));
-  await sleep(700); await moveClick(page, page.locator('.thread-marker[data-thread-id="gh-review-thread-900003"]'));
+  await sleep(1300); await openRetryDiscussion(page);
   await sleep(2300); server.stop(); await finish('scene03.webm');
 }
 async function scene04() {
   const server = await startServer(); const { page, finish } = await newScene();
   await openScenario(page, server, 'pr');
-  const file = page.locator('.file-item[title="docs/operations/retry-runbook.md"]');
-  await moveClick(page, file); await page.waitForSelector('.pr-file-viewed-control input');
-  await sleep(900); await moveClick(page, page.locator('.pr-file-viewed-control input'));
+  const file = page.locator('.review-tree-row[title="docs/operations/retry-runbook.md"]');
+  await moveClick(page, file);
+  await sleep(900); await moveClick(page, page.getByRole('checkbox', { name: /viewed/i }));
+  await page.locator('.review-current-file[title="src/payments/retry.ts"]').waitFor({ state: 'attached' });
   await sleep(2600); server.stop(); await finish('scene04.webm');
+}
+async function openRetryDiscussion(page) {
+  await moveClick(page, page.locator('.review-tree-row[title="src/payments/retry.ts"]'));
+  const thread = page.locator('[data-thread-id="gh-review-thread-900003"]');
+  await sleep(700); await moveClick(page, thread.locator('.review-thread-heading'));
+  await thread.locator('[data-message-kind="take"]').filter({ hasText: 'Demo agent' }).waitFor();
 }
 async function scene05() {
   const server = await startServer(); const { page, finish } = await newScene();
   await openScenario(page, server, 'pr');
-  await moveClick(page, page.locator('#finish-review'));
-  await page.waitForSelector('#pr-review-summary');
-  await sleep(900); await moveClick(page, page.locator('.pr-item-include-checkbox:not(:disabled)').first());
-  const summary = page.locator('#pr-review-summary');
-  await summary.fill(`${await summary.inputValue()} Ready after the Stage 2 capacity check.`);
-  await sleep(2500); server.stop(); await finish('scene05.webm');
+  await openRetryDiscussion(page);
+  await sleep(4000); server.stop(); await finish('scene05.webm');
 }
 async function scene06() {
   const server = await startServer({ captureFile: path.join(CAPS, 'scene6.ndjsonl') });
   const { page, finish } = await newScene(); await openScenario(page, server, 'pr');
-  await page.locator('#finish-review').click(); await page.waitForSelector('#pr-review-summary');
-  await page.locator('.pr-item-include-checkbox:not(:disabled)').first().check();
-  const summary = page.locator('#pr-review-summary');
-  await summary.fill(`${await summary.inputValue()} Recording-verified edit.`);
-  await moveClick(page, page.locator('#pr-dialog-actions .pr-button.primary'));
-  await page.waitForSelector('#pr-preview-gfm'); await sleep(2400);
-  await moveClick(page, page.locator('#pr-dialog-actions .pr-button.primary'));
-  await page.waitForSelector('#done-banner.shown'); await sleep(2200);
+  await moveClick(page, page.locator('#finish-review'));
+  await page.locator('#done-banner').getByText('Review complete').waitFor();
+  await server.waitFor('session.done'); await sleep(2200);
   await finish('scene06.webm');
 }
 async function scene07() {

@@ -533,8 +533,7 @@ fn build_discussions(
     }
 
     // A deleted or otherwise unavailable root can leave a reply unmatched in
-    // the REST result. Preserve it as linked read-only context rather than
-    // inventing a reply destination.
+    // the REST result. Preserve it as linked read-only context.
     let mut unmatched_replies = replies.into_values().flatten().collect::<Vec<_>>();
     unmatched_replies.sort_by_key(|comment| comment.created_at);
     discussions.extend(
