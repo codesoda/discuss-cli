@@ -47,7 +47,10 @@ async function reply(from, to, text) {
 }
 
 async function postThread(from, to, anchor, text) {
-  await from.getByRole('button', { name: anchor }).press('Enter');
+  const button = from.getByRole('button', { name: anchor });
+  // press() does not wait for layout to settle after a remote thread update.
+  await button.click({ trial: true });
+  await button.press('Enter');
   await from.getByRole('textbox', { name: 'New comment' }).fill(text);
   const created = from.waitForResponse(response => response.url().endsWith('/api/threads') && response.ok());
   await from.getByRole('button', { name: 'Post comment' }).click();
