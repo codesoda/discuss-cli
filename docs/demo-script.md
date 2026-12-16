@@ -29,8 +29,8 @@ The pipeline performs these steps:
 | 2 | Feature tour | Open `plan.md`, then open a seeded Demo-agent thread. | Existing six-file generic tour and canned agent remain functional. |
 | 3 | Example PR | Open the synthetic PR, show the expanded nested file tree, select `src/payments/retry.ts`, and open imported thread `gh-review-thread-900003`. | Real PR overview/file/thread contracts are visible, with synthetic identities clearly labelled. |
 | 4 | Example PR | Open `docs/operations/retry-runbook.md`, select **Viewed**, and let the UI advance. | Eye indicator and next-unviewed progression run through `/api/pr/files/{id}/viewed`. |
-| 5 | Example PR | Open **Finish review**, include the local Demo-agent reply, and edit the deterministic summary. | Action, summary, destination, include/exclude, and text controls are editable. |
-| 6 | Example PR | Preview the saved draft, show **Exact GitHub-flavored Markdown**, then press **OK — Simulate locally**. | The exact GFM view is recorded; the success banner states that nothing was sent to GitHub. The real publisher is not reachable from demo execution mode. |
+| 5 | Example PR | Open a discussion and read the Demo agent's take. | The PR supports ordinary discussion without writing to GitHub. |
+| 6 | Example PR | Press **Finish review** (**Done** on narrow screens). | The review ends without a GitHub login or a publication step. |
 | 7 | Local app | Open the bundled Ledgerly app in the live-review iframe. | Production proxy injection is used; root-relative CSS/JS and `/api/dashboard` render with no separate process. |
 | 8 | Local app | Turn Inspect off, navigate to Payments with `pushState`, then exercise browser history for `popstate`. | Discuss shows `/payments` and `/` as the current live route while the iframe stays on its distinct proxy origin. |
 | 9 | Local app | Return to `/payments`, enable Inspect, click the rollout card, save an element comment, and wait for the Demo-agent take. | Route-scoped element anchor, in-frame marker, thread, and canned response are all visible. |

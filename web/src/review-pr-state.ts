@@ -1,28 +1,5 @@
 // Wire shape from src/pr/session.rs::PrSessionSnapshot. Optional fields are omitted by serde.
-export type PrPhase = 'loading' | 'reviewing' | 'preparing' | 'editing' | 'confirming' | 'publishing' | 'failed' | 'published';
-export type PrReviewAction = 'approve' | 'requestChanges' | 'commentOnly';
-export type PrDestination =
-  | { kind: 'newInlineComment'; path: string; line: number; side: 'LEFT' | 'RIGHT'; approximate?: boolean }
-  | { kind: 'existingReviewThread'; rootCommentId: number }
-  | { kind: 'none'; reason: string };
-export type PrDraftItem = {
-  id: string;
-  sourceThreadId: string;
-  include: boolean;
-  text: string;
-  publishable: boolean;
-  completed: boolean;
-  destination: PrDestination;
-};
-export type PrDraft = {
-  draftId: string;
-  revision: number;
-  action: PrReviewAction;
-  summary: string;
-  summaryPending: boolean;
-  reviewCompleted: boolean;
-  items: PrDraftItem[];
-};
+export type PrPhase = 'loading' | 'reviewing';
 export type PrDisplay = {
   owner: string;
   repo: string;
@@ -38,15 +15,6 @@ export type PrDisplay = {
 };
 export type PrFileLink = { key: string; fileId: string; path: string };
 export type PrViewedFile = { fileId: string; viewedAt: string; headSha: string };
-export type PrPublicationResult = {
-  requestId: string;
-  status: 'succeeded' | 'failed';
-  review?: { id?: number; url: string };
-  replies: { operationId: string; rootCommentId: number; id?: number; url: string }[];
-  completedOperations: string[];
-  unknownOperations: string[];
-  error?: { code: string; message: string };
-};
 export type PrSession = {
   phase: PrPhase;
   url: string;
@@ -54,8 +22,6 @@ export type PrSession = {
   pr?: PrDisplay;
   files: PrFileLink[];
   viewedFiles: PrViewedFile[];
-  draft?: PrDraft;
-  publicationResult?: PrPublicationResult;
 };
 
 /** A file is viewed only for the head that supplied the current diff. */

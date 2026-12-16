@@ -24,7 +24,6 @@ export type ReviewLayoutProps = {
   finishDisabled?: boolean;
   headerExtra?: ReactNode;
   demoStrip?: ReactNode;
-  completionNotice?: ReactNode;
   showVersion?: boolean;
   complete: boolean;
   filesCollapsed: boolean;
@@ -86,7 +85,7 @@ function viewedMarker(viewed: NonNullable<ReviewFile['viewed']>) {
 
 export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(function ReviewLayout({
   files, activeFileId, onSelectFile, document: documentSlot, documentTools, documentBanner, threads, composer, composerAnchor, onFinish,
-  finishing, verdictRequired, finishText, finishDisabled, headerExtra, demoStrip, completionNotice, showVersion, complete, filesCollapsed: rail, onFilesCollapsedChange,
+  finishing, verdictRequired, finishText, finishDisabled, headerExtra, demoStrip, showVersion, complete, filesCollapsed: rail, onFilesCollapsedChange,
   threadPaneWidth, onThreadPaneWidthChange, onOpenSettings, toolbar, agentStatus, panel, onPanelChange,
 }, ref) {
   const [internalPanel, setInternalPanel] = useState<ReviewPanel>(null);
@@ -293,7 +292,7 @@ export const ReviewLayout = forwardRef<ReviewLayoutHandle, ReviewLayoutProps>(fu
       </div>
     </header>
     </div>
-    {complete && <div id="done-banner" role="status" className="review-complete">{completionNotice ?? <><strong>Review complete</strong> · You can close this tab.</>}</div>}
+    {complete && <div id="done-banner" role="status" className="review-complete"><strong>Review complete</strong> · You can close this tab.</div>}
     {narrow && !complete && agentStatus && <div className="review-mobile-status">{agentStatus}</div>}
     <div className="review-panes" inert={complete}>
       {!single && <aside className="review-files-pane" aria-label="Files">

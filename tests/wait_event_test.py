@@ -48,12 +48,12 @@ class WaitEventTests(unittest.TestCase):
             '{"kind":"session.started"}\n'
             '{"kind":"prompt.suggest_done"}\n'
             '{"kind":"pr.imported"}\n'
-            '{"kind":"pr.summary.requested"}\n'
+            '{"kind":"thread.created"}\n'
             '{"kind":"source.updated"}\n'
         )
         self.assertEqual(self.result(self.waiter(1)), [
             "LINES=5", '{"kind":"pr.imported"}',
-            '{"kind":"pr.summary.requested"}', '{"kind":"source.updated"}',
+            '{"kind":"thread.created"}', '{"kind":"source.updated"}',
         ])
 
     def test_only_prompt_and_partial_line_remain_pending(self):

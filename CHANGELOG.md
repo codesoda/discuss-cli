@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** `discuss pr` now honors `share = true` and `DISCUSS_SHARE=true`, even for private repositories. Use `--no-share` to keep a review local. Anyone with the link can download the overview and diffs, read discussions and drafts, participate, mark files viewed, and finish. The relay uses HTTPS without end-to-end encryption.
+- **Breaking:** PR reviews no longer post to GitHub. Removed the review editor, generated summary, confirmation, publication callbacks, and related API routes and events. Ordinary drafts and agent takes remain. After import, **Done** ends the review and emits the transcript, even with unresolved threads. The offline Example PR uses the same discussion-only flow.
 - The review page gives the document the full width on phones. Files and threads open in side panels, and the comment box stays above the keyboard. The desktop review keeps its three-pane layout. The CLI bundles the new page; no frontend server or Node.js install is needed.
 
 ### Fixed

@@ -37,7 +37,7 @@ Common tasks:
     discuss diff                            staged changes
     discuss diff --unstaged                 working tree changes
     discuss diff main...feature             a commit range
-  Review a GitHub pull request privately before publishing (see `discuss help pr`)
+  Discuss a GitHub pull request without changing GitHub (see `discuss help pr`)
     discuss pr https://github.com/OWNER/REPO/pull/123
   Review an HTML prototype or a running website
     discuss mock.html
@@ -151,13 +151,15 @@ the diff together in one session."
     Diff(DiffArgs),
 
     #[command(
-        about = "Review a GitHub pull request privately before publishing.",
-        long_about = "Review a GitHub pull request privately before publishing.\n\n\
+        about = "Discuss a GitHub pull request without changing GitHub.",
+        long_about = "Discuss a GitHub pull request without changing GitHub.\n\n\
 Accepts a full https://github.com/OWNER/REPO/pull/NUMBER URL only. discuss uses the\n\
 already-authenticated gh CLI to load the PR automatically; install gh and run `gh auth login`\n\
-first. Nothing is posted to GitHub until the reviewer selects items, previews the exact GFM\n\
-payload, and confirms publication.\n\n\
-Top-level flags must come first: `discuss --no-open pr https://github.com/acme/app/pull/123`."
+first. Nothing is posted to GitHub. Done finishes the discussion with a transcript.\n\n\
+Sharing follows your usual settings. Anyone with the link can read code and comments,\n\
+download review files, participate and finish the session. The HTTPS relay is not\n\
+end-to-end encrypted. Use --no-share to keep this review local.\n\n\
+Example: `discuss pr https://github.com/acme/app/pull/123 --share`."
     )]
     Pr(PrArgs),
 
@@ -165,11 +167,10 @@ Top-level flags must come first: `discuss --no-open pr https://github.com/acme/a
         about = "Open self-contained tour, example PR, and local-app review scenarios.",
         long_about = "Open three self-contained review scenarios from one command.\n\n\
 Use the in-page switcher to explore the existing six-file Feature tour, a synthetic\n\
-private-first Example PR using the real PR state/UI contracts, and a bundled running\n\
+Example PR with imported discussion threads, and a bundled running\n\
 Local app inspected through the production live proxy. A deterministic Demo agent replies\n\
 to comments entirely in-process. No agent session, LLM, gh command, GitHub authentication,\n\
-external app process, public network, or history archive is required. PR publication is a\n\
-clearly labelled local simulation that cannot invoke the real publisher.\n\n\
+external app process, public network, or history archive is required.\n\n\
 With --port N, demo reserves loopback ports N through N+4. Without it, the OS assigns all\n\
 five ports. Top-level flags must come first: `discuss --port 4000 --no-open demo`."
     )]
@@ -283,6 +284,14 @@ pub struct PrArgs {
         help = "Include N unchanged context lines around each PR diff hunk"
     )]
     pub unified: u32,
+
+    /// Share this review through the relay.
+    #[arg(long, overrides_with = "no_share")]
+    pub share: bool,
+
+    /// Keep this review local even when sharing is enabled.
+    #[arg(long, overrides_with = "share")]
+    pub no_share: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -605,7 +614,26 @@ mod tests {
     }
 
     #[test]
-    fn pr_help_documents_private_first_automatic_workflow() {
+    fn pr_accepts_sharing_flags_after_the_url() {
+        for flag in ["--share", "--no-share"] {
+            let args = Args::try_parse_from([
+                "discuss",
+                "pr",
+                "https://github.com/acme/app/pull/123",
+                flag,
+            ])
+            .unwrap();
+            let Some(Commands::Pr(pr)) = args.command else {
+                panic!("expected pr subcommand")
+            };
+            assert_eq!(pr.share, flag == "--share");
+            assert_eq!(pr.no_share, flag == "--no-share");
+            assert!(Args::try_parse_from(["discuss", "demo", flag]).is_err());
+        }
+    }
+
+    #[test]
+    fn pr_help_documents_read_only_automatic_workflow() {
         let mut command = Args::command();
         let pr = command
             .find_subcommand_mut("pr")
@@ -619,7 +647,8 @@ mod tests {
             "gh auth login",
             "--unified <N>",
             "Nothing is posted to GitHub",
-            "previews the exact GFM",
+            "Done finishes the discussion",
+            "--no-share",
         ] {
             assert!(
                 help.contains(expected),

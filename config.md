@@ -4,6 +4,17 @@ Discuss loads defaults, `~/.discuss/discuss.config.toml`, then
 `./discuss.config.toml`, environment overrides, and CLI overrides (highest
 priority). Omitted keys preserve lower-priority values. Unknown TOML keys fail.
 
+## Sharing
+
+Sharing is off by default. `share = true` or `DISCUSS_SHARE=true` automatically
+shares Markdown, diff, image, and GitHub PR reviews, including private PRs.
+Use `--share` or `--no-share` to override the setting for one run.
+
+Anyone with the link can read and download review files, see imported comments
+and drafts, participate, and finish the session without a GitHub login. The
+relay uses HTTPS, not end-to-end encryption. GitHub credentials stay on the
+host. Discuss never posts to GitHub. Done closes the link.
+
 ## Voice transcription
 
 For recording instructions, screenshots, and copyable engine setup prompts, see

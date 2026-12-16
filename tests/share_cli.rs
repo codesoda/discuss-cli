@@ -12,6 +12,10 @@ use std::time::Duration;
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
+#[cfg(unix)]
+#[path = "support/pr.rs"]
+mod pr;
+
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Workspace {
@@ -99,19 +103,11 @@ fn started_then_stopped(mut child: Child) -> (Value, String) {
 #[test]
 fn share_flag_refuses_session_kinds_that_cannot_be_shared() {
     let workspace = Workspace::new();
-    let cases: [(&[&str], &str); 4] = [
+    let cases: [(&[&str], &str); 3] = [
         (&["--share", "prototype.html"], "an HTML prototype review"),
         (
             &["--share", "https://example.com/"],
             "a live website review",
-        ),
-        (
-            &[
-                "--share",
-                "pr",
-                "https://github.com/codesoda/discuss-cli/pull/1",
-            ],
-            "a pull request review",
         ),
         (&["--share", "demo"], "the demo"),
     ];
@@ -194,8 +190,14 @@ fn an_unreachable_relay_fails_the_run_before_anything_is_announced() {
     for (args, env_share) in [
         (vec!["--no-open", "--share", "review.md"], None),
         (vec!["--no-open", "review.md"], Some("true")),
+        #[cfg(unix)]
+        (vec!["--no-open", "pr", pr::PR_URL, "--share"], None),
     ] {
         let mut command = workspace.command();
+        #[cfg(unix)]
+        if args.contains(&"pr") {
+            pr::configure_pr(&mut command, workspace.path());
+        }
         command.args(&args);
         if let Some(value) = env_share {
             command.env("DISCUSS_SHARE", value);
@@ -207,6 +209,7 @@ fn an_unreachable_relay_fails_the_run_before_anything_is_announced() {
         assert!(stderr.contains("could not be reached"), "{stderr}");
         assert!(output.stdout.is_empty(), "no session.started: {args:?}");
         assert!(!stderr.contains("review UI/API:"), "{stderr}");
+        assert!(!stderr.contains("shared review:"), "{stderr}");
     }
 }
 

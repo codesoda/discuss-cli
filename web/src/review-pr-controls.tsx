@@ -20,9 +20,7 @@ function PrIdentity({ session }: { session: PrSession }) {
   const identity = session.demo || !pr
     ? <span>{label}</span>
     : <a href={pr.url} target="_blank" rel="noopener noreferrer">{label}</a>;
-  const phase = session.phase === 'loading' ? 'Importing' : session.phase === 'preparing' ? 'Preparing summary'
-    : session.phase === 'failed' ? 'Publication failed' : session.phase === 'published' ? 'Published'
-      : session.phase === 'publishing' ? 'Publishing' : session.phase === 'reviewing' ? 'Reviewing' : 'Draft in progress';
+  const phase = session.phase === 'loading' ? 'Importing' : 'Reviewing';
   return <div className="review-pr-identity" aria-label="Pull request" aria-live="polite">
     {identity}
     {pr && <span className="review-pr-detail" title={pr.title}>{pr.title} · @{pr.author} · {pr.baseRef} → {pr.headRef}</span>}
