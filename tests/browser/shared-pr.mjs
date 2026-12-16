@@ -46,11 +46,7 @@ async function reply(from, to, text) {
   await to.waitForFunction(id => document.querySelector(`[data-thread-id="${id}"] textarea`)?.value === '', imported);
 }
 
-async function postThread(from, to, anchor, text) {
-  const button = from.getByRole('button', { name: anchor });
-  // press() does not wait for layout to settle after a remote thread update.
-  await button.click({ trial: true });
-  await button.press('Enter');
+async function postThread(from, to, text) {
   await from.getByRole('textbox', { name: 'New comment' }).fill(text);
   const created = from.waitForResponse(response => response.url().endsWith('/api/threads') && response.ok());
   await from.getByRole('button', { name: 'Post comment' }).click();
@@ -79,11 +75,23 @@ test('host and remote discuss a pinned PR and the host closes the link with unre
       page.getByRole('checkbox', { name: /viewed/, checked: true, disabled: false }).waitFor()));
     await viewed(host).click();
     await remote.getByRole('checkbox', { name: /viewed/, checked: false, disabled: false }).waitFor();
-    const inline = await postThread(remote, host, 'Comment on line 1 in block 3', 'Remote inline note');
+    await remote.getByRole('button', { name: 'Comment on line 1 in block 3' }).press('Enter');
+    const inline = await postThread(remote, host, 'Remote inline note');
     assert.equal(inline.lineRange.start, 1);
-    await card(host, inline.id).getByRole('button', { name: 'Resolve', exact: true }).click();
-    await card(remote, inline.id).getByText('Resolved', { exact: true }).first().waitFor();
-    const whole = await postThread(host, remote, /Start a thread on .* itself, not a particular line/, 'Host file note');
+
+    // Keep keyboard focus on the file anchor while the other reviewer resolves
+    // the inline thread. A locator press here would silently refocus the button.
+    const fileAnchor = host.getByRole('button', { name: /Start a thread on .* itself, not a particular line/ });
+    await fileAnchor.focus();
+    const before = await fileAnchor.boundingBox();
+    await expandThread(remote, inline.id);
+    await card(remote, inline.id).getByRole('button', { name: 'Resolve', exact: true }).click();
+    await card(host, inline.id).getByRole('button', { name: 'Reopen', exact: true }).waitFor();
+    assert.deepEqual(await fileAnchor.boundingBox(), before);
+    assert.ok(await fileAnchor.evaluate(button => document.activeElement === button));
+    await host.keyboard.press('Enter');
+    const whole = await postThread(host, remote, 'Host file note');
+    assert.equal(whole.anchorStart, 1);
     assert.equal(whole.lineRange ?? null, null);
     assert.equal(whole.fileId, inline.fileId);
 
