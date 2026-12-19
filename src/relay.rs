@@ -146,6 +146,7 @@ pub fn is_relayed(method: &str, path: &str) -> bool {
         // Reading the review.
         | ("GET", ["api", "state"])
         | ("GET", ["api", "files", _, "raw" | "download"])
+        | ("POST" | "DELETE", ["api", "pr", "files", _, "viewed"])
         // Threads.
         | ("POST", ["api", "threads"])
         | ("POST", ["api", "threads", _, "replies" | "resolve" | "unresolve"])
@@ -229,6 +230,8 @@ mod tests {
             ("GET", "/api/state"),
             ("GET", "/api/files/f-1/raw"),
             ("GET", "/api/files/f-1/download"),
+            ("POST", "/api/pr/files/pr-file-1/viewed"),
+            ("DELETE", "/api/pr/files/pr-file-1/viewed"),
             ("POST", "/api/threads"),
             ("POST", "/api/threads/u-1/replies"),
             ("POST", "/api/threads/u-1/resolve"),
@@ -294,6 +297,9 @@ mod tests {
             ("GET", "/api/pr/draft"),
             ("POST", "/api/pr/publish"),
             ("POST", "/api/pr/import"),
+            ("GET", "/api/pr/files/pr-file-1/viewed"),
+            ("POST", "/api/pr/files//viewed"),
+            ("DELETE", "/api/pr/files/pr-file-1/viewed/extra"),
             // Wrong method on a listed path.
             ("POST", "/"),
             ("DELETE", "/api/state"),

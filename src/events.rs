@@ -24,13 +24,11 @@ pub enum EventKind {
     ProposalDiscarded,
     RewriteRequested,
     PrImported,
-    PrSummaryRequested,
-    PrPublishRequested,
     SessionDone,
 }
 
 impl EventKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 16] = [
         Self::SessionStarted,
         Self::ThreadCreated,
         Self::ThreadDeleted,
@@ -46,8 +44,6 @@ impl EventKind {
         Self::ProposalDiscarded,
         Self::RewriteRequested,
         Self::PrImported,
-        Self::PrSummaryRequested,
-        Self::PrPublishRequested,
         Self::SessionDone,
     ];
 
@@ -68,8 +64,6 @@ impl EventKind {
             Self::ProposalDiscarded => "proposal.discarded",
             Self::RewriteRequested => "rewrite.requested",
             Self::PrImported => "pr.imported",
-            Self::PrSummaryRequested => "pr.summary.requested",
-            Self::PrPublishRequested => "pr.publish.requested",
             Self::SessionDone => "session.done",
         }
     }
@@ -113,8 +107,6 @@ impl<'de> Deserialize<'de> for EventKind {
             "proposal.discarded" => Ok(Self::ProposalDiscarded),
             "rewrite.requested" => Ok(Self::RewriteRequested),
             "pr.imported" => Ok(Self::PrImported),
-            "pr.summary.requested" => Ok(Self::PrSummaryRequested),
-            "pr.publish.requested" => Ok(Self::PrPublishRequested),
             "session.done" => Ok(Self::SessionDone),
             _ => Err(de::Error::unknown_variant(
                 &raw,
@@ -134,8 +126,6 @@ impl<'de> Deserialize<'de> for EventKind {
                     "proposal.discarded",
                     "rewrite.requested",
                     "pr.imported",
-                    "pr.summary.requested",
-                    "pr.publish.requested",
                     "session.done",
                 ],
             )),
@@ -251,8 +241,6 @@ mod tests {
             (EventKind::ProposalDiscarded, "proposal.discarded"),
             (EventKind::RewriteRequested, "rewrite.requested"),
             (EventKind::PrImported, "pr.imported"),
-            (EventKind::PrSummaryRequested, "pr.summary.requested"),
-            (EventKind::PrPublishRequested, "pr.publish.requested"),
             (EventKind::SessionDone, "session.done"),
         ];
 
@@ -287,8 +275,6 @@ mod tests {
             EventKind::ProposalDiscarded,
             EventKind::RewriteRequested,
             EventKind::PrImported,
-            EventKind::PrSummaryRequested,
-            EventKind::PrPublishRequested,
             EventKind::SessionDone,
         ];
 

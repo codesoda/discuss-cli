@@ -8,7 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+#[path = "support/pr.rs"]
+mod pr;
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -224,69 +225,21 @@ fn cli_pr_without_gh_fails_before_readiness_with_install_instructions() {
 #[cfg(unix)]
 #[test]
 fn cli_pr_automatically_imports_through_gh_before_review() {
-    let port = free_port();
     let temp_dir = tempdir().expect("tempdir should be created");
-    let home_dir = temp_dir.path().join("home");
-    let bin_dir = temp_dir.path().join("bin");
-    fs::create_dir(&home_dir).expect("home dir should be created");
-    fs::create_dir(&bin_dir).expect("fake bin dir should be created");
-    write_executable(
-        &bin_dir.join("gh"),
-        r##"#!/bin/sh
-case "$1 $2" in
-  "--version ") printf '%s\n' 'gh version test' ;;
-  "auth status") exit 0 ;;
-  "pr view") printf '%s\n' '{"number":51,"title":"Test PR","body":"Body","state":"OPEN","isDraft":false,"author":{"login":"octocat"},"baseRefName":"main","baseRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"feature","headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","url":"https://github.com/codesoda/discuss-cli/pull/51"}' ;;
-  "repo clone") /bin/mkdir -p "$4/.git" ;;
-  "api --hostname")
-    case "$*" in
-      *'/files?per_page=100'*) printf '%s\n' '[[{"filename":"src/lib.rs"}]]' ;;
-      *'/issues/'*'/comments?per_page=100'*) printf '%s\n' '[[]]' ;;
-      *'/reviews?per_page=100'*) printf '%s\n' '[[]]' ;;
-      *'/pulls/'*'/comments?per_page=100'*) printf '%s\n' '[[]]' ;;
-      *' graphql '*) printf '%s\n' '[{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}]' ;;
-      *) printf '%s\n' "unexpected gh api arguments: $*" >&2; exit 1 ;;
-    esac ;;
-  *) printf '%s\n' "unexpected gh arguments: $*" >&2; exit 1 ;;
-esac
-"##,
-    );
-    write_executable(
-        &bin_dir.join("git"),
-        r##"#!/bin/sh
-case "$3" in
-  fetch) exit 0 ;;
-  rev-parse)
-    case "$4" in
-      refs/discuss/pr-head*) printf '%s\n' 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ;;
-      *) printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;
-    esac ;;
-  diff)
-    case "$*" in *'--unified=4'*) ;; *) printf '%s\n' "missing --unified=4: $*" >&2; exit 1 ;; esac
-    printf '%s\n' 'diff --git a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs
-+++ b/src/lib.rs
-@@ -1 +1 @@
--old
-+new' ;;
-  *) printf '%s\n' "unexpected git arguments: $*" >&2; exit 1 ;;
-esac
-"##,
-    );
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_discuss"))
+    let dir = temp_dir.path();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_discuss"));
+    pr::configure_pr(&mut command, dir);
+    let mut child = command
         .args([
             "--no-open",
-            "--no-save",
-            "--port",
-            &port.to_string(),
+            "--history-dir",
+            "history",
             "pr",
-            "https://github.com/codesoda/discuss-cli/pull/51",
+            pr::PR_URL,
             "--unified=4",
         ])
-        .env("HOME", &home_dir)
-        .env("PATH", &bin_dir)
-        .env_remove("DISCUSS_LOG")
+        .env_remove("DISCUSS_SHARE")
+        .env_remove("DISCUSS_NO_SAVE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -303,11 +256,22 @@ esac
     assert_eq!(started["payload"]["prImportMode"], "automatic");
     assert_eq!(started["payload"]["unified"], 4);
     assert_eq!(started["payload"]["files_count"], 2);
+    let base = startup_base_url(&started);
+    let payload = &started["payload"];
+    assert!(payload.get("publicUrl").is_none());
+    assert_eq!(
+        payload["endpoints"]["prImport"],
+        format!("{base}/api/pr/import")
+    );
+    let secret = payload["prSessionSecret"].as_str().expect("host secret");
+    assert!(!secret.is_empty());
+    assert!(payload["endpoints"].get("prSummary").is_none());
+    assert!(payload["endpoints"].get("prPublicationResult").is_none());
     let instructions = started["payload"]["agentInstructions"]
         .as_str()
         .expect("PR instructions");
-    assert!(instructions.contains("Discuss itself loads the PR and publishes"));
-    assert!(instructions.contains("Do not fetch, clone, publish"));
+    assert!(instructions.contains("Do not call GitHub"));
+    assert!(instructions.contains("session.done"));
     assert!(!instructions.contains("gh repo clone"));
     assert!(!instructions.contains("pr.publish.requested"));
 
@@ -321,14 +285,76 @@ esac
     assert_eq!(imported["kind"], "pr.imported");
     assert_eq!(imported["payload"]["files"][0]["path"], "src/lib.rs");
 
-    let state_response =
-        http_request_url(&format!("http://127.0.0.1:{port}/api/state"), "GET", None);
+    let state_response = http_request_url(&format!("{base}/api/state"), "GET", None);
+    assert!(!state_response.contains(secret));
+    assert!(!state_response.contains("/api/pr/import"));
+    let overview = http_request_url(&format!("{base}/"), "GET", None);
+    assert!(overview.contains("Existing discussion"));
+    assert!(overview.contains("#issuecomment-123"));
+    assert!(!overview.contains(secret));
     let state = response_json(&state_response);
     assert_eq!(state["prSession"]["phase"], "reviewing");
     assert_eq!(state["files"].as_array().map(Vec::len), Some(2));
+    let seed = &state["threads"][0];
+    assert_eq!(seed["id"], pr::THREAD_ID);
+    assert_eq!(seed["text"], "Imported question");
+    assert_eq!(seed["anchorStart"], 3);
+    assert_eq!(seed["lineRange"], serde_json::json!({"start":3,"end":3}));
+    let gh = fs::read_to_string(dir.join("gh.log")).unwrap();
+    // Only version, auth, metadata, clone, four REST reads and one GraphQL query.
+    assert_eq!(gh.lines().count(), 9, "{gh}");
+    assert!(gh.contains("graphql --paginate --slurp") && gh.contains("query=query("));
+    assert!(!gh.contains("mutation"));
+    let git = fs::read_to_string(dir.join("git.log")).unwrap();
+    assert_eq!(git.matches(" diff ").count(), 1);
+    assert!(git.contains("--unified=4"));
 
-    let _ = child.kill();
-    let _ = child.wait();
+    let reply = http_request_url(
+        &format!("{base}/api/threads/{}/replies", pr::THREAD_ID),
+        "POST",
+        Some(r#"{"text":"Local reply"}"#),
+    );
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    let inline = serde_json::json!({
+        "fileId": seed["fileId"], "anchorStart": 3, "anchorEnd": 3,
+        "lineRange": seed["lineRange"], "snippet": "new", "text": "Local inline comment"
+    });
+    let created = http_request_url(
+        &format!("{base}/api/threads"),
+        "POST",
+        Some(&inline.to_string()),
+    );
+    assert!(created.starts_with("HTTP/1.1 200"), "{created}");
+    let done = http_request_url(&format!("{base}/api/done"), "POST", None);
+    assert!(done.starts_with("HTTP/1.1 200"), "{done}");
+    let output = wait_with_timeout(child, STARTUP_TIMEOUT);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(dir.join("gh.log")).unwrap(), gh);
+    assert_eq!(fs::read_to_string(dir.join("git.log")).unwrap(), git);
+
+    let events: Vec<Value> = stdout
+        .into_iter()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    let mut completed = events
+        .iter()
+        .filter(|event| event["kind"] == "session.done");
+    let transcript = &completed.next().expect("session.done")["payload"];
+    assert!(completed.next().is_none());
+    assert!(!transcript.to_string().contains(secret));
+    assert_eq!(transcript["prSession"]["url"], pr::PR_URL);
+    assert_eq!(transcript["prSession"]["pr"]["headSha"], "b".repeat(40));
+    let threads = transcript["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 2);
+    assert_eq!(threads[0]["id"], pr::THREAD_ID);
+    assert_eq!(threads[0]["replies"][0]["text"], "Local reply");
+    assert_eq!(threads[1]["text"], inline["text"]);
+    assert_eq!(threads[1]["lineRange"], inline["lineRange"]);
+    assert!(threads[1]["resolution"].is_null());
+    let archives = json_files_in(&dir.join("history/multi-2-files"));
+    assert_eq!(archives.len(), 1);
+    let archived: Value = serde_json::from_slice(&fs::read(&archives[0]).unwrap()).unwrap();
+    assert_eq!(&archived, transcript);
 }
 
 #[test]
@@ -460,7 +486,8 @@ fn cli_live_url_fails_before_readiness_when_adjacent_proxy_port_is_occupied() {
         output.stdout.is_empty(),
         "startup event must not be emitted"
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("port {proxy_port}")));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&format!("port {proxy_port}")), "{stderr}");
     assert!(
         TcpListener::bind((Ipv4Addr::LOCALHOST, api_port)).is_ok(),
         "partial API bind must be released"
@@ -884,14 +911,6 @@ struct RunningSession {
     child: Option<Child>,
     stdout: mpsc::Receiver<io::Result<String>>,
     stderr: mpsc::Receiver<io::Result<String>>,
-}
-
-#[cfg(unix)]
-fn write_executable(path: &Path, contents: &str) {
-    fs::write(path, contents).expect("write executable fixture");
-    let mut permissions = fs::metadata(path).expect("fixture metadata").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).expect("make fixture executable");
 }
 
 fn occupied_proxy_pair() -> (u16, TcpListener) {

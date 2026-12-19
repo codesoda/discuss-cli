@@ -43,22 +43,35 @@ pub(super) async fn post_api_done(
     AxumState(app_state): AxumState<AppState>,
     body: Bytes,
 ) -> Response {
-    if app_state.is_pr_session() {
-        return api_error_response(
-            StatusCode::CONFLICT,
-            "pr_publication_required",
-            "PR sessions finish only after confirmed publication succeeds",
-        );
-    }
+    let pr_session = if let Some(review) = &app_state.pr_review {
+        let Ok(review) = review.read() else {
+            return api_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "PR state lock poisoned while finishing review",
+            );
+        };
+        if review.phase != crate::pr::PrPhase::Reviewing {
+            return api_error_response(
+                StatusCode::CONFLICT,
+                "pr_not_ready",
+                "Wait for the pull request to finish importing",
+            );
+        }
+        let mut session = review.snapshot();
+        session.demo = app_state.is_offline_demo();
+        Some(session)
+    } else {
+        None
+    };
     let emitted_at = Utc::now();
     let verdict = match validate_done_verdict(&app_state, &body, emitted_at) {
         Ok(verdict) => verdict,
         Err(response) => return *response,
     };
 
-    // Past validation, this request will emit a transcript. Claim the shared
-    // finalization slot before taking the read lock so another demo scenario
-    // cannot emit a second terminal transcript during the shutdown grace.
+    // Claim finalization before building the transcript so concurrent Done
+    // requests (including other demo scenarios) cannot emit it twice.
     let finalization = "done";
     if !app_state.claim_done(finalization) {
         return api_error_response(
@@ -80,7 +93,10 @@ pub(super) async fn post_api_done(
                     );
                 }
             };
-            let transcript = build_transcript_with_source(&state, &source);
+            let mut transcript = build_transcript_with_source(&state, &source);
+            if let Some(session) = pr_session {
+                transcript = transcript.with_pr_session(session);
+            }
             match verdict {
                 Some(verdict) => transcript.with_verdict(verdict),
                 None => transcript,

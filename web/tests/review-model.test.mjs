@@ -189,7 +189,35 @@ test('prototype events preserve route-scoped detachment and newly added files ac
   model.stop();
 });
 
-test('unrevisioned PR events reconcile viewed state and complete publication without a final HTTP read', async () => {
+test('shared PR import invalidates an in-flight loading snapshot and reconnect recovers missed viewed changes', async t => {
+  setup();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const loading = { ...seed(), files: [], threads: [], prSession: { phase: 'loading', files: [], viewedFiles: [] } };
+  const model = createReviewModel(loading);
+  model.start();
+  sockets[0].send('stream.sync', { reviewRevision: 0 });
+  await tick();
+  sockets[0].send('pr.imported');
+  complete(requests[0], loading);
+  await tick();
+  t.mock.timers.tick(1000);
+  await tick();
+  const imported = { ...seed(), prSession: { phase: 'reviewing', viewedFiles: [] } };
+  complete(requests[1], imported);
+  await tick();
+  assert.equal(model.getSnapshot().prSession.phase, 'reviewing');
+  assert.equal(model.getSnapshot().threads.length, 1);
+  sockets[0].close(1006);
+  t.mock.timers.tick(1000);
+  sockets[1].send('stream.sync', {});
+  await tick();
+  complete(requests[2], { ...imported, prSession: { ...imported.prSession, viewedFiles: [{ fileId: 'f-1' }] } });
+  await tick();
+  assert.equal(model.getSnapshot().prSession.viewedFiles[0].fileId, 'f-1');
+  model.stop();
+});
+
+test('unrevisioned viewed changes reconcile both ways and standard Done ends the PR without a final read', async () => {
   setup();
   const initial = { ...seed(), prSession: { phase: 'reviewing', viewedFiles: [] } };
   const model = createReviewModel(initial);
@@ -200,12 +228,14 @@ test('unrevisioned PR events reconcile viewed state and complete publication wit
   complete(requests[0], { ...initial, prSession: { ...initial.prSession, viewedFiles: [{ fileId: 'f-1' }] } });
   await tick();
   assert.equal(model.getSnapshot().prSession.viewedFiles[0].fileId, 'f-1');
-  const result = { requestId: 'local-pr-result', status: 'succeeded', replies: [], completedOperations: ['review'], unknownOperations: [] };
-  sockets[0].send('pr.publication.succeeded', { result });
+  sockets[0].send('pr.file.unviewed', { fileId: 'f-1' });
   await tick();
-  assert.equal(requests.length, 1);
-  assert.equal(model.getSnapshot().prSession.phase, 'published');
-  assert.deepEqual(model.getSnapshot().prSession.publicationResult, result);
+  complete(requests[1], initial);
+  await tick();
+  assert.deepEqual(model.getSnapshot().prSession.viewedFiles, []);
+  sockets[0].send('session.done');
+  await tick();
+  assert.equal(requests.length, 2);
   assert.equal(model.getSnapshot().reviewComplete, true);
   model.stop();
 });

@@ -31,6 +31,10 @@ use tokio::process::Command;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 
+#[cfg(unix)]
+#[path = "support/pr.rs"]
+mod pr;
+
 const SESSION_ID: &str = "x7km2p9qr4tn";
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const WAIT: Duration = Duration::from_secs(5);
@@ -579,6 +583,13 @@ async fn a_remote_browser_can_load_the_page_and_read_state() {
 
     let script = shared.publisher.get("/assets/mermaid-shim.js").await;
     assert_eq!(script.status, 200);
+
+    let renderer = shared.publisher.get("/assets/mermaid.min.js").await;
+    assert_eq!(renderer.status, 200);
+    assert!(
+        renderer.text() == discuss::assets::mermaid_js(),
+        "the full embedded renderer must cross the relay unchanged"
+    );
 }
 
 #[tokio::test]
@@ -980,6 +991,276 @@ async fn the_cli_announces_the_public_url_and_serves_through_the_relay() {
         stderr.contains("review UI/API: http://127.0.0.1:"),
         "{stderr}"
     );
+}
+
+#[cfg(unix)]
+fn pr_command(dir: &std::path::Path, relay: &Relay) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_discuss"));
+    pr::configure_pr(command.as_std_mut(), dir);
+    command
+        .args(["--no-open", "--no-save"])
+        .env_remove("DISCUSS_SHARE")
+        .env("DISCUSS_RELAY_URL", &relay.url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    command
+}
+
+#[cfg(unix)]
+async fn start_pr(command: &mut Command) -> (tokio::process::Child, Value) {
+    let mut child = command.spawn().expect("spawn discuss pr");
+    let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
+    let mut started = None;
+    loop {
+        let Some(line) = timeout(Duration::from_secs(20), lines.next_line())
+            .await
+            .expect("PR import timeout")
+            .unwrap()
+        else {
+            let output = child.wait_with_output().await.unwrap();
+            panic!(
+                "PR exited before import: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        let event: Value = serde_json::from_str(&line).unwrap();
+        match event["kind"].as_str() {
+            Some("session.started") => started = Some(event["payload"].clone()),
+            Some("pr.imported") => break,
+            _ => panic!("unexpected event before import: {line}"),
+        }
+    }
+    let started = started.expect("session.started before import");
+    assert_eq!(started["mode"], "pr");
+    assert_eq!(started["prUrl"], pr::PR_URL);
+    let local = started["apiBaseUrl"].as_str().unwrap();
+    assert!(local.starts_with("http://127.0.0.1:"));
+    assert_eq!(started["endpoints"]["state"], format!("{local}/api/state"));
+    (child, started)
+}
+
+#[cfg(unix)]
+async fn assert_pr_exit(child: tokio::process::Child, announcement: Option<&str>) {
+    let output = timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .expect("PR exits after Done")
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    let shared: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("shared review: "))
+        .collect();
+    if let Some(source) = announcement {
+        assert_eq!(shared.len(), 1, "{stderr}");
+        assert!(shared[0].contains(source), "{stderr}");
+    } else {
+        assert!(shared.is_empty(), "{stderr}");
+    }
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| serde_json::from_str::<Value>(line).unwrap()["kind"] == "session.done")
+            .count(),
+        1,
+        "{stdout}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pr_shares_by_flag_config_or_environment_and_no_share_overrides_both() {
+    for (config, env, leading, trailing, source) in [
+        (false, false, None, None, None),
+        (false, false, None, Some("--share"), Some("--share")),
+        (
+            true,
+            false,
+            None,
+            None,
+            Some("share = true in ./discuss.config.toml"),
+        ),
+        (false, true, None, None, Some("DISCUSS_SHARE")),
+        (true, true, None, Some("--no-share"), None),
+        (true, true, Some("--no-share"), None, None),
+        (false, false, Some("--share"), Some("--no-share"), None),
+        (
+            false,
+            false,
+            Some("--no-share"),
+            Some("--share"),
+            Some("--share"),
+        ),
+    ] {
+        let mut relay = Relay::start(None).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = pr_command(dir.path(), &relay);
+        if config {
+            std::fs::write(dir.path().join("discuss.config.toml"), "share = true\n").unwrap();
+        }
+        if env {
+            command.env("DISCUSS_SHARE", "true");
+        }
+        let (child, started) = start_pr(
+            command
+                .args(leading)
+                .args(["pr", pr::PR_URL])
+                .args(trailing),
+        )
+        .await;
+        if source.is_some() {
+            assert_eq!(started["publicUrl"], relay.public_origin);
+            let mut publisher = relay.publisher().await;
+            let state = publisher.get("/api/state").await.json();
+            assert_eq!(state["threads"][0]["id"], pr::THREAD_ID);
+            assert_eq!(publisher.change("POST", "/api/done", "").await.status, 200);
+        } else {
+            assert!(started.get("publicUrl").is_none());
+            let done = started["endpoints"]["done"].as_str().unwrap();
+            assert_eq!(
+                reqwest::Client::new()
+                    .post(done)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
+            );
+        }
+        assert_pr_exit(child, source).await;
+        assert!(relay.sockets.try_recv().is_err());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pr_relay_refusal_fails_before_readiness() {
+    let relay = Relay::start(Some((
+        StatusCode::TOO_MANY_REQUESTS,
+        json!({"error": {"code": "rate_limited", "message": "test relay refused PR"}}),
+    )))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let output = timeout(
+        Duration::from_secs(20),
+        pr_command(dir.path(), &relay)
+            .args(["--share", "pr", pr::PR_URL])
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("test relay refused PR"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shared_pr_allows_viewed_changes_but_not_import_or_host_operations() {
+    let mut relay = Relay::start(None).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (child, started) =
+        start_pr(pr_command(dir.path(), &relay).args(["--share", "pr", pr::PR_URL])).await;
+    let mut publisher = relay.publisher().await;
+    let state = publisher.get("/api/state").await;
+    let page = publisher.get("/").await;
+    for reply in [&state, &page] {
+        assert_eq!(reply.status, 200);
+        let text = reply.text();
+        assert!(text.contains(pr::THREAD_ID));
+        assert!(!text.contains(TOKEN));
+        assert!(!text.contains("prSessionSecret"));
+        if let Some(secret) = started["prSessionSecret"].as_str() {
+            assert!(!text.contains(secret));
+        }
+    }
+    let snapshot = state.json();
+    let file_id = snapshot["threads"][0]["fileId"].as_str().unwrap();
+    let viewed = format!("/api/pr/files/{file_id}/viewed");
+    let take = format!("/api/threads/{}/takes", pr::THREAD_ID);
+    for path in [
+        "/api/pr/import",
+        "/api/pr/publish",
+        "/api/source",
+        "/api/files",
+        &take,
+    ] {
+        let reply = publisher.change("POST", path, "{}").await;
+        assert_eq!(reply.status, 404, "{path}");
+        assert_eq!(reply.json()["error"]["code"], "not_found");
+    }
+    assert_eq!(publisher.get(&viewed).await.status, 404);
+    for method in ["POST", "DELETE"] {
+        let id = publisher.send_request(method, &viewed, &[], "").await;
+        assert_eq!(publisher.response(id).await.status, 403);
+        let reply = publisher.change(method, &viewed, "{}").await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["fileId"], file_id);
+        let state = publisher.get("/api/state").await.json();
+        let marks = &state["prSession"]["viewedFiles"];
+        if method == "POST" {
+            assert_eq!(marks[0]["headSha"], snapshot["prSession"]["pr"]["headSha"]);
+            assert_eq!(marks[0]["fileId"], file_id);
+        } else {
+            assert_eq!(*marks, json!([]));
+        }
+    }
+    assert_eq!(publisher.change("POST", "/api/done", "").await.status, 200);
+    assert_pr_exit(child, Some("--share")).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shared_browser_pr_host_and_remote_collaborate_until_done() {
+    if std::env::var_os("DISCUSS_SHARED_BROWSER").is_none() {
+        eprintln!("shared PR browser fixture skipped (set DISCUSS_SHARED_BROWSER=1)");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (requests, requests_rx) = mpsc::unbounded_channel();
+    let (events, _) = broadcast::channel(64);
+    let mut relay = Relay::start_with_viewer(
+        None,
+        Some(Viewer {
+            requests,
+            events: events.clone(),
+        }),
+    )
+    .await;
+    let (child, started) =
+        start_pr(pr_command(dir.path(), &relay).args(["pr", pr::PR_URL, "--share"])).await;
+    assert_eq!(started["publicUrl"], relay.public_origin);
+    let bridge = tokio::spawn(serve_viewers(relay.publisher().await, requests_rx, events));
+    let output = timeout(
+        Duration::from_secs(90),
+        Command::new("node")
+            .kill_on_drop(true)
+            .args(["--test", "tests/browser/shared-pr.mjs"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("SHARED_VIEWER_URL", &relay.public_origin)
+            .env("SHARED_LOCAL_URL", started["apiBaseUrl"].as_str().unwrap())
+            .env("SHARED_THREAD_ID", pr::THREAD_ID)
+            .output(),
+    )
+    .await
+    .expect("PR browser timeout")
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    timeout(WAIT, bridge)
+        .await
+        .expect("shared PR link closes")
+        .unwrap();
+    assert_pr_exit(child, Some("--share")).await;
 }
 
 /// Opt in with `DISCUSS_SHARED_BROWSER=1 cargo test --test relay shared_browser -- --nocapture`.

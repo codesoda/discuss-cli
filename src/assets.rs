@@ -78,7 +78,10 @@ mod tests {
     #[test]
     fn mermaid_asset_is_bundled_and_within_size_budget() {
         assert!(mermaid_js().contains("mermaidAPI"));
-        assert!(mermaid_js().len() < 4 * 1024 * 1024);
+        assert!(mermaid_js().contains("THIRD_PARTY_NOTICES"));
+        // The full upstream browser build is about 5.5 MiB as of 12.4.1.
+        // It ships separately from the seeded HTML and only loads for diagrams.
+        assert!(mermaid_js().len() < 6 * 1024 * 1024);
     }
 
     #[test]

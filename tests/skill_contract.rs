@@ -59,7 +59,7 @@ fn bounded_monitor_route_initializes_session_before_use_and_preserves_terminal_w
         a2.contains("unless the state endpoint stops answering")
             && a2.contains("prints only `{\"event\": \"session.done\"}`")
     );
-    assert!(a2.contains("including lifecycle, PR import/summary, and source events"));
+    assert!(a2.contains("including lifecycle, PR import, and source events"));
     let b = skill.split("### Option B").nth(1).unwrap();
     assert!(b.contains("use Option A2 when it has only a bounded deadline"));
 }

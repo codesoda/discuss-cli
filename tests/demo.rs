@@ -24,7 +24,7 @@ const SHORT_DELAY: Duration = Duration::from_millis(50);
 const SUPPRESSION_DELAY: Duration = Duration::from_millis(300);
 
 #[tokio::test]
-async fn one_demo_launch_serves_all_scenarios_and_simulates_pr_publication_offline() {
+async fn one_demo_launch_serves_all_scenarios_and_finishes_pr_discussion_offline() {
     let home = tempfile::tempdir().expect("temporary home");
     let history = tempfile::tempdir().expect("temporary history");
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_discuss"))
@@ -34,7 +34,7 @@ async fn one_demo_launch_serves_all_scenarios_and_simulates_pr_publication_offli
             history.path().to_str().expect("UTF-8 history path"),
             "demo",
         ])
-        // If demo accidentally enters the real PR loader or publisher, `gh`
+        // If demo accidentally enters the real PR loader, `gh`
         // cannot be resolved and this startup/flow test fails.
         .env("PATH", "")
         .env("HOME", home.path())
@@ -232,74 +232,21 @@ async fn one_demo_launch_serves_all_scenarios_and_simulates_pr_publication_offli
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     );
 
-    let draft = post_reqwest_json(
-        &client,
-        &format!("{pr_url}/api/pr/prepare"),
-        serde_json::json!({}),
+    let result = reqwest_json(
+        client
+            .post(format!("{pr_url}/api/done"))
+            .send()
+            .await
+            .expect("PR Done request")
+            .error_for_status()
+            .expect("PR Done accepted"),
     )
     .await;
-    assert_eq!(draft["summaryPending"], false);
-    assert!(draft["summary"].as_str().unwrap().contains("Demo review"));
-    let items = draft["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| {
-            serde_json::json!({
-                "itemId": item["id"],
-                "include": item["publishable"],
-                "text": item["text"],
-            })
-        })
-        .collect::<Vec<_>>();
-    let updated = post_reqwest_json(
-        &client,
-        &format!("{pr_url}/api/pr/draft"),
-        serde_json::json!({
-            "draftId": draft["draftId"],
-            "revision": draft["revision"],
-            "action": "commentOnly",
-            "summary": format!("{} Edited locally.", draft["summary"].as_str().unwrap()),
-            "items": items,
-        }),
-    )
-    .await;
-    let confirmation = post_reqwest_json(
-        &client,
-        &format!("{pr_url}/api/pr/confirm"),
-        serde_json::json!({
-            "draftId": updated["draftId"],
-            "revision": updated["revision"],
-        }),
-    )
-    .await;
-    assert!(
-        confirmation["previewGfm"]
-            .as_str()
-            .unwrap()
-            .contains("Action: COMMENT")
-    );
-    assert!(
-        confirmation["previewGfm"]
-            .as_str()
-            .unwrap()
-            .contains("Reply to review thread 900003")
-    );
-    let publish = post_reqwest_json(
-        &client,
-        &format!("{pr_url}/api/pr/publish"),
-        serde_json::json!({
-            "draftId": confirmation["draftId"],
-            "revision": confirmation["revision"],
-            "digest": confirmation["digest"],
-        }),
-    )
-    .await;
-    assert_eq!(publish["status"], "simulating");
+    assert_eq!(result["ok"], true);
 
     timeout(Duration::from_secs(8), child.wait())
         .await
-        .expect("demo exits after simulation")
+        .expect("demo exits after PR Done")
         .expect("wait for demo");
     let mut remaining_stdout = String::new();
     stdout
@@ -314,11 +261,20 @@ async fn one_demo_launch_serves_all_scenarios_and_simulates_pr_publication_offli
         .iter()
         .filter_map(|event| event["kind"].as_str())
         .collect::<Vec<_>>();
-    let done = events
+    let mut done_events = events
         .iter()
-        .find(|event| event["kind"] == "session.done")
-        .expect("session.done event");
+        .filter(|event| event["kind"] == "session.done");
+    let done = done_events.next().expect("session.done event");
+    assert!(done_events.next().is_none());
     assert_eq!(done["payload"]["prSession"]["demo"], true);
+    assert_eq!(
+        done["payload"]["prSession"]["viewedFiles"],
+        serde_json::json!([viewed])
+    );
+    assert_eq!(
+        done["payload"]["threads"][0]["takes"],
+        pr_state["takes"]["gh-review-thread-900003"]
+    );
     assert!(!event_kinds.contains(&"pr.summary.requested"));
     assert!(!event_kinds.contains(&"pr.publish.requested"));
     assert!(

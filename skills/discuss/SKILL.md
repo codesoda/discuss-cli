@@ -1,12 +1,12 @@
 ---
 name: discuss
-description: Launch the discuss CLI on markdown, diff, image, HTML prototypes, a live HTTP/S website, or a private-first GitHub PR review (or piped markdown) through a monitor-type background tool, stream its event log, and participate by posting takes and handling PR import/publication events.
+description: Launch the discuss CLI on markdown, diff, image, HTML prototypes, a live HTTP/S website, or a read-only GitHub PR review (or piped markdown) through a monitor-type background tool, stream its event log, and participate by posting takes and following PR imports.
 allowed-tools: Bash, Monitor, TaskStop, monitor_start, monitor_stop, Read, ToolSearch
 ---
 
 # discuss — Interactive review session
 
-Open markdown, diffs, images, HTML prototypes, a running HTTP/S website, or a private-first GitHub PR in `discuss`, watch the user drop comments and replies, and respond with *takes* — the agent's view on each question or thread. Takes are semantically distinct from replies: the human types replies in the browser; the agent posts takes via the API.
+Open markdown, diffs, images, HTML prototypes, a running HTTP/S website, or a GitHub PR in `discuss`, watch the user drop comments and replies, and respond with *takes* — the agent's view on each question or thread. Takes are semantically distinct from replies: the human types replies in the browser; the agent posts takes via the API.
 
 The source can be a file on disk, a sole HTTP/S URL, or markdown piped in on stdin (e.g. an ad-hoc summary of a staged diff that the agent generates and pipes straight into discuss without writing to disk).
 
@@ -62,7 +62,7 @@ discuss plan.md diff          # markdown file(s) + diff in one session
 - Each changed file is its own sidebar entry with its own `fileId`; per-file prose is optional — post takes on file threads when intent needs explaining, stay silent on mechanical changes.
 - Diff output is capped at 5 MB (`--max-diff-bytes` / `DISCUSS_MAX_DIFF_BYTES` / `max_diff_bytes` config to override; `0` disables).
 
-### Private-first GitHub PR mode
+### Read-only GitHub PR mode
 
 Pass exactly one full public-GitHub PR URL to the `pr` subcommand:
 
@@ -74,13 +74,11 @@ Do not shorten this to `OWNER/REPO#NUMBER`, add query/fragment text, combine it 
 
 Discuss performs the read-only import itself by shelling directly to authenticated `gh` and `git`. On `session.started` with `mode: "pr"`:
 
-1. Retain the exact `prUrl`, `prSessionSecret`, protected PR callback URLs, and `agentInstructions`. Never print or persist the secret. `prImportMode` is `"automatic"`; do not fetch the PR, clone it, build an import bundle, or call `/api/pr/import`.
-2. Wait for `pr.imported`, then retain its concrete overview/diff file IDs. Continue the ordinary take loop for local `thread.created` and `reply.added` events. Everything remains private, including your takes.
-3. On `pr.summary.requested`, generate only the requested editable review summary from the supplied local conversations and POST it to the event's callback with the bearer secret. Do not select items or destinations for the reviewer.
-4. Ignore edit, preview, cancel, Go back, and publication UI operations; they require no agent action. Only the reviewer's **OK** authorizes Discuss itself to recheck the PR head and publish the exact confirmed grouped review/thread replies through `gh`.
-5. Never call GitHub or the publication-result callback yourself. Continue handling local discussion and requested summaries until `session.done`.
+1. Read `prUrl` and `agentInstructions`. Local stdout includes `endpoints.prImport` and `prSessionSecret`. Never disclose the secret. `prImportMode` is `"automatic"`; do not fetch, clone, or call the import endpoint.
+2. Wait for `pr.imported`, then use its overview and diff file IDs. Continue the ordinary take loop for `thread.created` and `reply.added`. Drafts are not requests for takes.
+3. Discuss stays on the imported revision. Never post to GitHub. There is no summary or publication callback. After import, **Done** works even with no comments or unresolved threads. Stop on `session.done`.
 
-The browser's include controls default off. Binary/no-hunk/outdated/ambiguous items stay unpublished with a reason. Standalone issue/PR comments are deliberately out of scope; use the provided GitHub links as the escape hatch.
+PRs follow normal sharing defaults, including private repositories. Anyone with the link can download the overview and diffs, read imported discussions, drafts and takes, participate, mark files viewed, and finish without a GitHub login. The relay uses HTTPS without end-to-end encryption. Use `--no-share` for a local review.
 
 ### HTML prototype mode
 
@@ -127,7 +125,7 @@ Authentication is intentionally limited in v1. Upstream browser cookies belong t
 
 ### Shared sessions
 
-A session is shared when the human passes `--share`, or when their config sets `share = true`. It gets a public link so they can review from another device. **Do not add `--share` yourself or change the human's settings** unless they ask: a shared session passes through the `dis.run` relay. Only if they ask to share by default, run `discuss config set share true`, then verify with `discuss config`. Use `--no-share` to keep one run local. `discuss help` lists common tasks.
+A session is shared when the human passes `--share`, or when `share = true` or `DISCUSS_SHARE=true` is set. It gets a public link so they can review from another device. **Do not add `--share` yourself or change the human's settings** unless they ask: a shared session passes through the `dis.run` relay. Only if they ask to share by default, run `discuss config set share true`, then verify with `discuss config`. Use `--no-share` to keep one run local. `discuss help` lists common tasks.
 
 When `session.started.payload.publicUrl` is present:
 
@@ -136,7 +134,7 @@ When `session.started.payload.publicUrl` is present:
 - Edits you make with `POST /api/source` apply at once. A shared session does not hold them for the human's OK, and `POST /api/proposals` is not needed.
 - The human cannot edit blocks, request rewrites, or record voice notes from the shared page. Expect ordinary threads and replies only.
 
-Only Markdown, diff, and image reviews can be shared. `--share` with an HTML prototype, a live URL, `pr`, or `demo` exits 2. If sharing comes from config, those reviews run locally with a warning on stderr; tell the human the review is on this machine only. If the relay cannot be reached, discuss exits 1 before `session.started`; report the error, and offer `--no-share` for a local review.
+Markdown, diff, image, and PR reviews can be shared. `--share` with an HTML prototype, a live URL, or `demo` exits 2. If sharing comes from config, those reviews run locally with a warning on stderr; tell the human the review is on this machine only. If the relay cannot be reached, discuss exits 1 before `session.started`; report the error, and offer `--no-share` for a local review.
 
 ### Verdict options
 
@@ -264,7 +262,7 @@ discuss "$ARGUMENTS" > "$SESSION_DIR/events.jsonl" 2> "$SESSION_DIR/stderr.log"
 
 Then read `session.started` from the first line of `events.jsonl` (retry for a few seconds). Retain its `endpoints` as in Step 2. If no line appears, read `stderr.log`, report the error, and stop.
 
-**2. Wait for the next event with a second background job.** This skill's directory contains `wait-event.sh`. It checks the file every 2 seconds and exits on any complete non-`prompt.suggest_done` line, including lifecycle, PR import/summary, and source events. Handle actionable events; ignore nonterminal lifecycle events without narration. Keep `session.done` as a necessary terminal wake so you can stop the session.
+**2. Wait for the next event with a second background job.** This skill's directory contains `wait-event.sh`. It checks the file every 2 seconds and exits on any complete non-`prompt.suggest_done` line, including lifecycle, PR import, and source events. Handle actionable events; ignore nonterminal lifecycle events without narration. Keep `session.done` as a necessary terminal wake so you can stop the session.
 
 ```bash
 bash <skill-dir>/wait-event.sh "$SESSION_DIR/events.jsonl" 1 "$STATE_URL"
