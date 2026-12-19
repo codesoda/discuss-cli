@@ -35,6 +35,16 @@ export function formatImagePercent(basisPoints: number): string {
   return (basisPoints / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
+// The full breadcrumb (body > … > div.step (4) “text”) goes to the agent;
+// the sidebar shows only the clicked element and its text.
+export function shortElementLabel(breadcrumb: string, anchor?: Pick<ElementAnchor, 'tag' | 'textDigest'> | null): string {
+  const quote = breadcrumb.indexOf(' “');
+  const path = quote >= 0 ? breadcrumb.slice(0, quote) : breadcrumb;
+  const last = path.split(' > ').pop()?.trim();
+  if (last) return last + (quote >= 0 ? breadcrumb.slice(quote) : '');
+  return `${anchor?.tag ?? ''}${anchor?.textDigest ? ` “${anchor.textDigest}”` : ''}`.trim();
+}
+
 export function imageBreadcrumb(pin: number, anchor: ImageAnchor): string {
   const start = `${formatImagePercent(anchor.xPct)}%,${formatImagePercent(anchor.yPct)}%`;
   if (anchor.xEndPct === undefined || anchor.yEndPct === undefined) return `pin ${pin} at ${start}`;

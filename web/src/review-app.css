@@ -36,6 +36,7 @@
 .review-compose-form { display: grid; gap: 8px; padding: 10px 12px; background: var(--review-note); border: 1px solid var(--review-note-border); border-radius: 6px; box-shadow: 0 6px 16px rgb(0 0 0 / .08); }
 .review-compose-form > label { font-weight: 600; }
 .review-compose-anchor { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.review-element-label { display: block; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .review-compose-shortcut { display: none; }
 @media (min-width: 1024px) {
   .review-thread-list { padding-inline: 24px; }
