@@ -91,7 +91,7 @@ async function chooseFile(page, filePath, phone) {
   await page.waitForFunction(name => document.querySelector('.review-current-file')?.title === name, filePath);
 }
 
-test('offline demo covers tour, local app, and explicit PR simulation at desktop and phone widths', { timeout: 90000 }, async () => {
+test('offline demo covers tour, local app, and discussion-only PR review at desktop and phone widths', { timeout: 90000 }, async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'discuss-pr-demo-preview-'));
   let child, browser, exited;
   let stderr = '';
@@ -210,60 +210,17 @@ test('offline demo covers tour, local app, and explicit PR simulation at desktop
         assert.equal(next.prSession.viewedFiles.find(file => file.fileId === firstDiff.fileId).headSha, next.prSession.pr.headSha);
 
         if (phone) {
-          const publish = [];
-          page.on('request', request => {
-            if (request.url() === `${pr.origin}/api/pr/publish`) publish.push(request);
-          });
-          await page.getByRole('button', { name: /^(Finish review|Done)/ }).click();
-          await page.getByRole('textbox', { name: /summary/i }).waitFor();
-          await page.getByRole('textbox', { name: /summary/i }).fill('Demo review. **Browser-verified edit.**\n\n![Do not fetch](https://example.invalid/private-preview.png)');
-          const existing = page.locator('.review-pr-item').filter({ hasText: 'Synthetic root comment #900003' });
-          const include = existing.getByRole('checkbox');
-          assert.equal(await include.isChecked(), false);
-          await include.check();
-          await page.getByRole('button', { name: 'Preview', exact: true }).click();
-          const preview = page.getByTestId('pr-preview-gfm');
-          await preview.waitFor();
-          assert.match(await preview.textContent(), /Action: COMMENT/);
-          assert.match(await preview.textContent(), /Browser-verified edit/);
-          assert.match(await preview.textContent(), /Reply to review thread 900003/);
-          assert.match(await page.getByRole('dialog').textContent(), /Simulate demo PR review/);
-          assert.match(await page.getByRole('dialog').textContent(), /No GitHub command or publication request can run/);
-          const rendered = page.getByRole('region', { name: 'Secondary rendered preview' });
-          await rendered.locator('strong').getByText('Browser-verified edit.', { exact: true }).waitFor();
-          assert.equal(await rendered.locator('img').count(), 0);
-          assert.equal(publish.length, 0, 'no publish call before the final OK');
-          const before = await state(pr.origin);
-          assert.equal(before.prSession.publicationResult ?? null, null);
-          assert.equal(before.prSession.phase, 'confirming');
-          await page.reload();
-          await page.getByRole('button', { name: /^(Finish review|Done)/ }).click();
-          await page.getByText('The exact preview is not available after this page reload.', { exact: false }).waitFor();
-          assert.equal(await page.getByRole('button', { name: /OK.*Simulate locally/i }).count(), 0);
-          await page.getByRole('button', { name: 'Go back', exact: true }).click();
-          assert.match(await page.getByRole('textbox', { name: /summary/i }).inputValue(), /Browser-verified edit/);
-          assert.equal(await include.isChecked(), true);
-          const confirming = page.waitForResponse(response => new URL(response.url()).pathname === '/api/pr/confirm');
-          await page.getByRole('button', { name: 'Preview', exact: true }).click();
-          const { draftId, revision, digest } = await (await confirming).json();
-          assert.equal(publish.length, 0, 'opening a second preview still sends nothing');
-          await page.route(`${pr.origin}/api/pr/publish`, route => route.abort('failed'), { times: 1 });
-          const ok = page.getByRole('button', { name: /OK.*Simulate locally/i });
-          await ok.click();
-          const check = page.getByRole('button', { name: 'Check publication status' });
-          await check.waitFor();
-          assert.equal(await ok.count(), 0, 'transport failure must not offer an immediate retry');
-          assert.equal((await state(pr.origin)).prSession.phase, 'confirming');
-          await check.click();
-          await ok.waitFor();
-          assert.equal(publish.length, 1, 'checking the status never submits');
-          await ok.click();
-          await page.getByText(/Demo publication simulated locally/i).waitFor();
-          await page.getByText(/Nothing was sent to GitHub/i).waitFor();
-          assert.equal(publish.length, 2, 'one dropped attempt and one explicit retry');
-          assert.deepEqual(publish.map(request => request.postDataJSON()), [{ draftId, revision, digest }, { draftId, revision, digest }]);
-          const after = await state(pr.origin).catch(() => null); // server may shut down after completion
-          if (after) assert.equal(after.prSession.demo, true);
+          const done = page.waitForResponse(`${pr.origin}/api/done`);
+          await page.getByRole('button', { name: 'Done', exact: true }).click();
+          const response = await done;
+          assert.equal(response.request().method(), 'POST');
+          assert.equal(response.request().postData(), null);
+          assert.ok(response.ok());
+          await page.locator('#done-banner').getByText('Review complete').waitFor();
+          assert.equal(requests.filter(url => url === `${pr.origin}/api/done`).length, 1);
+        }
+        for (const url of requests.filter(url => url.startsWith(`${pr.origin}/api/pr/`))) {
+          assert.match(new URL(url).pathname, /^\/api\/pr\/files\/[^/]+\/viewed$/);
         }
         assert.deepEqual(blocked, [], 'all browser requests stay on the five loopback listeners');
         assert.ok(requests.every(url => allowed.has(new URL(url).origin)));
@@ -274,7 +231,7 @@ test('offline demo covers tour, local app, and explicit PR simulation at desktop
     }
     let exitTimer;
     try {
-      const timeout = new Promise((_, reject) => { exitTimer = setTimeout(() => reject(new Error('Demo did not exit after OK')), 8000); });
+      const timeout = new Promise((_, reject) => { exitTimer = setTimeout(() => reject(new Error('Demo did not exit after Done')), 8000); });
       assert.equal(await Promise.race([exited.then(([code]) => code), timeout]), 0, stderr);
     } finally { clearTimeout(exitTimer); }
   } finally {

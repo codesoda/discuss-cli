@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::Config;
 use crate::events::{Event, EventEmitter, EventKind};
 use crate::history;
-use crate::pr::{GithubPrUrl, PrPhase, PrReviewState};
+use crate::pr::{GithubPrUrl, PrReviewState};
 use crate::prefs::{self, UiPrefs};
 use crate::relay::RelaySession;
 use crate::sse::{BroadcastEvent, EventBus};
@@ -49,13 +49,6 @@ pub(super) fn persistable_file_path(file: &File) -> Option<PathBuf> {
     }
     let path = Path::new(&file.path);
     path.is_absolute().then(|| path.to_path_buf())
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PrExecutionMode {
-    AgentEvent,
-    DirectGh,
-    DemoLocal,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -113,7 +106,6 @@ pub struct AppState {
     /// written to disk, because a remote browser can make them.
     session_prefs: Arc<Mutex<UiPrefs>>,
     pub(crate) pr_review: Option<Arc<std::sync::RwLock<PrReviewState>>>,
-    pr_execution_mode: Arc<std::sync::RwLock<PrExecutionMode>>,
     next_thread_number: Arc<AtomicU64>,
     next_agent_thread_number: Arc<AtomicU64>,
     next_reply_number: Arc<AtomicU64>,
@@ -162,7 +154,6 @@ impl AppState {
             relay: None,
             session_prefs: Arc::new(Mutex::new(UiPrefs::default())),
             pr_review: None,
-            pr_execution_mode: Arc::new(std::sync::RwLock::new(PrExecutionMode::AgentEvent)),
             next_thread_number: Arc::new(AtomicU64::new(1)),
             next_agent_thread_number: Arc::new(AtomicU64::new(1)),
             next_reply_number: Arc::new(AtomicU64::new(1)),
@@ -536,6 +527,14 @@ impl AppState {
     pub(super) fn snapshot_with_files(
         &self,
     ) -> std::result::Result<crate::state::StateSnapshot, String> {
+        // Match import's PR -> State -> source lock order so a browser joining
+        // during import cannot see a ready PR with the loading file list.
+        let review = self
+            .pr_review
+            .as_ref()
+            .map(|pr| pr.read())
+            .transpose()
+            .map_err(|_| "PR state lock poisoned while reading state".to_string())?;
         let state = self
             .state
             .read()
@@ -554,23 +553,13 @@ impl AppState {
             .iter()
             .map(|file| (file.id.clone(), state.file_source_revision(&file.id)))
             .collect();
-        // PR import takes the PR lock before State; release State first so the
-        // two paths cannot wait on each other.
         drop(state);
         snapshot.verdict_config = self.verdict_config.as_ref().clone();
-        snapshot.pr_session = self
-            .pr_review
-            .as_ref()
-            .map(|state| {
-                state
-                    .read()
-                    .map(|state| state.snapshot())
-                    .map_err(|_| "PR state lock poisoned while reading state".to_string())
-            })
-            .transpose()?;
-        if let Some(pr_session) = snapshot.pr_session.as_mut() {
-            pr_session.demo = self.pr_execution_mode() == PrExecutionMode::DemoLocal;
-        }
+        snapshot.pr_session = review.map(|review| {
+            let mut session = review.snapshot();
+            session.demo = self.is_offline_demo();
+            session
+        });
         snapshot.demo_scenarios = self.demo_scenarios.as_ref().clone();
         Ok(snapshot)
     }
@@ -696,42 +685,6 @@ impl AppState {
 
     pub fn is_pr_session(&self) -> bool {
         self.pr_review.is_some()
-    }
-
-    pub fn with_direct_pr_publication(self) -> Self {
-        if let Ok(mut mode) = self.pr_execution_mode.write() {
-            *mode = PrExecutionMode::DirectGh;
-        }
-        self
-    }
-
-    pub(crate) fn with_demo_pr_execution(self) -> Self {
-        if let Ok(mut mode) = self.pr_execution_mode.write() {
-            *mode = PrExecutionMode::DemoLocal;
-        }
-        self
-    }
-
-    pub(super) fn pr_execution_mode(&self) -> PrExecutionMode {
-        self.pr_execution_mode
-            .read()
-            .map(|mode| *mode)
-            .unwrap_or(PrExecutionMode::AgentEvent)
-    }
-
-    pub(crate) fn set_pr_base_url(&self, base_url: String) {
-        if let Some(pr_review) = &self.pr_review
-            && let Ok(mut state) = pr_review.write()
-        {
-            state.api_base_url = Some(base_url);
-        }
-    }
-
-    pub(super) fn pr_mutations_locked(&self) -> bool {
-        self.pr_review
-            .as_ref()
-            .and_then(|state| state.read().ok().map(|state| state.phase))
-            .is_some_and(|phase| matches!(phase, PrPhase::Publishing | PrPhase::Published))
     }
 
     pub(super) fn live_frame_url(&self) -> Option<&str> {
@@ -1122,18 +1075,12 @@ mod tests {
     }
 
     #[test]
-    fn pr_execution_mode_is_exclusive_and_demo_is_offline() {
-        let direct = AppState::for_process().with_direct_pr_publication();
-        let earlier_clone = direct.clone();
-        assert_eq!(direct.pr_execution_mode(), PrExecutionMode::DirectGh);
-
-        let demo = direct.with_demo_pr_execution().with_offline_demo();
-        assert_eq!(demo.pr_execution_mode(), PrExecutionMode::DemoLocal);
-        assert_eq!(
-            earlier_clone.pr_execution_mode(),
-            PrExecutionMode::DemoLocal
-        );
-        assert!(demo.is_offline_demo());
+    fn offline_demo_flag_is_shared_across_clones() {
+        let state = AppState::for_process();
+        let earlier_clone = state.clone();
+        assert!(!earlier_clone.is_offline_demo());
+        state.with_offline_demo();
+        assert!(earlier_clone.is_offline_demo());
     }
 
     #[test]

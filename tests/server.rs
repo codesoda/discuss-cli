@@ -5802,21 +5802,16 @@ async fn html_thread_creation_validates_serializes_and_reports_detachment() {
         .expect("server shutdown should succeed");
 }
 
-#[tokio::test]
-async fn pr_backend_import_draft_publish_retry_and_success_protocol() {
-    let addr = free_loopback_addr();
-    let stdout = Arc::new(Mutex::new(Vec::new()));
-    let secret = "a".repeat(64);
-    let app_state = AppState::new(
+fn pr_test_state(stdout: &Arc<Mutex<Vec<u8>>>, secret: &str) -> AppState {
+    AppState::new(
         State::new_shared(),
         Arc::new(EventBus::new(32)),
         Arc::new(EventEmitter::boxed(SharedWriter(stdout.clone()))),
     )
     .with_pr_session(
         discuss::pr::GithubPrUrl::parse("https://github.com/acme/project/pull/51").unwrap(),
-        secret.clone(),
+        secret.to_string(),
     )
-    .with_no_save(true)
     .with_idle_timeout_secs(0)
     .with_source(discuss::state::Source {
         files: vec![discuss::state::File {
@@ -5825,11 +5820,11 @@ async fn pr_backend_import_draft_publish_retry_and_success_protocol() {
             kind: discuss::state::FileKind::Markdown,
             content: "loading".to_string(),
         }],
-    });
-    let server = tokio::spawn(serve(addr, app_state.clone(), pending()));
-    wait_for_server(addr).await;
+    })
+}
 
-    let bundle = json!({
+fn pr_test_bundle() -> Value {
+    json!({
         "schemaVersion": 1,
         "importId": format!("acme/project#51@{}", "b".repeat(40)),
         "pr": {
@@ -5865,8 +5860,60 @@ async fn pr_backend_import_draft_publish_retry_and_success_protocol() {
             "createdAt": "2026-09-01T00:00:00Z", "resolved": false, "outdated": false
         }]
     })
-    .to_string();
+}
 
+#[tokio::test]
+async fn pr_done_accepts_empty_imported_review_without_saving() {
+    let history = tempfile::tempdir().unwrap();
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let secret = "a".repeat(64);
+    let state = pr_test_state(&stdout, &secret)
+        .with_history_dir(history.path())
+        .with_no_save(true);
+    let server = tokio::spawn(serve(addr, state, pending()));
+    wait_for_server(addr).await;
+    let mut bundle = pr_test_bundle();
+    bundle["seedThreads"] = json!([]);
+    bundle["discussions"] = json!([]);
+    let imported =
+        post_json_with_bearer(addr, "/api/pr/import", &bundle.to_string(), Some(&secret)).await;
+    assert!(imported.starts_with("HTTP/1.1 200"), "{imported}");
+    let done = post_path_no_body(addr, "/api/done").await;
+    assert!(done.starts_with("HTTP/1.1 200"), "{done}");
+    timeout(Duration::from_secs(3), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let events = stdout_events(&stdout);
+    let done = events.last().unwrap();
+    assert_eq!(done["kind"], "session.done");
+    assert_eq!(done["payload"]["threads"], json!([]));
+    assert_eq!(done["payload"]["prSession"]["url"], bundle["pr"]["url"]);
+    assert_eq!(
+        done["payload"]["prSession"]["pr"]["headSha"],
+        bundle["pr"]["head"]["sha"]
+    );
+    assert!(fs::read_dir(history.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn pr_import_viewed_and_done_archive_unresolved_discussion_once() {
+    let history = tempfile::tempdir().unwrap();
+    let addr = free_loopback_addr();
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let secret = "a".repeat(64);
+    let state = pr_test_state(&stdout, &secret).with_history_dir(history.path());
+    let server = tokio::spawn(serve(addr, state, pending()));
+    wait_for_server(addr).await;
+    let premature = post_path_no_body(addr, "/api/done").await;
+    assert!(premature.starts_with("HTTP/1.1 409"), "{premature}");
+    assert_eq!(response_json(&premature)["error"]["code"], "pr_not_ready");
+    assert!(stdout_events(&stdout).is_empty());
+    assert!(fs::read_dir(history.path()).unwrap().next().is_none());
+
+    let bundle = pr_test_bundle().to_string();
     let unauthorized = post_json_with_bearer(addr, "/api/pr/import", &bundle, None).await;
     assert!(unauthorized.starts_with("HTTP/1.1 401"), "{unauthorized}");
     let imported = post_json_with_bearer(addr, "/api/pr/import", &bundle, Some(&secret)).await;
@@ -5908,12 +5955,21 @@ async fn pr_backend_import_draft_publish_retry_and_success_protocol() {
     .await;
     assert!(conflicting.starts_with("HTTP/1.1 409"), "{conflicting}");
 
-    let generic_done = post_path_no_body(addr, "/api/done").await;
-    assert!(generic_done.starts_with("HTTP/1.1 409"), "{generic_done}");
-    assert_eq!(
-        response_json(&generic_done)["error"]["code"],
-        "pr_publication_required"
-    );
+    for route in [
+        "prepare",
+        "summary",
+        "draft",
+        "confirm",
+        "cancel",
+        "publish",
+        "publication-result",
+    ] {
+        let path = format!("/api/pr/{route}");
+        let response = post_json_with_bearer(addr, &path, "{}", Some(&secret)).await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
+    }
+    let draft = get_path(addr, "/api/pr/draft").await;
+    assert!(draft.starts_with("HTTP/1.1 404"), "{draft}");
 
     let snapshot = response_json(&get_path(addr, "/api/state").await);
     assert_eq!(snapshot["sourceVersion"], 1);
@@ -5978,279 +6034,48 @@ async fn pr_backend_import_draft_publish_retry_and_success_protocol() {
         "{imported_reply}"
     );
 
-    let prepare = post_json_path(addr, "/api/pr/prepare", "{}").await;
-    assert!(prepare.starts_with("HTTP/1.1 202"), "{prepare}");
-    let prepare_json = response_json(&prepare);
-    assert!(
-        prepare_json["draft"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["include"] == false)
-    );
-    let events = stdout_string(&stdout)
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event["kind"] == "pr.summary.requested")
-            .count(),
-        1
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event["kind"] == "pr.publish.requested")
-            .count(),
-        0
-    );
-    let summary_request_id = prepare_json["requestId"].as_str().unwrap();
-    let summary = post_json_with_bearer(
-        addr,
-        "/api/pr/summary",
-        &json!({"requestId": summary_request_id, "summary": "Review summary"}).to_string(),
-        Some(&secret),
-    )
-    .await;
-    assert!(summary.starts_with("HTTP/1.1 200"), "{summary}");
-    let draft = response_json(&summary);
-    let updates = draft["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| {
-            json!({
-                "itemId": item["id"], "include": true,
-                "text": format!("publish {}", item["id"].as_str().unwrap())
-            })
-        })
-        .collect::<Vec<_>>();
-    let stale = post_json_path(
-        addr,
-        "/api/pr/draft",
-        &json!({
-            "draftId": draft["draftId"],
-            "revision": draft["revision"].as_u64().unwrap() - 1,
-            "action": "requestChanges", "summary": "Edited summary", "items": updates
-        })
-        .to_string(),
-    )
-    .await;
-    assert!(stale.starts_with("HTTP/1.1 409"), "{stale}");
-
-    let mut immutable_target_update = updates.clone();
-    immutable_target_update[0]["destination"] = json!({"kind": "none"});
-    let immutable = post_json_path(
-        addr,
-        "/api/pr/draft",
-        &json!({
-            "draftId": draft["draftId"], "revision": draft["revision"],
-            "action": "requestChanges", "summary": "Edited summary",
-            "items": immutable_target_update
-        })
-        .to_string(),
-    )
-    .await;
-    assert!(immutable.starts_with("HTTP/1.1 422"), "{immutable}");
-
-    let updated = post_json_path(
-        addr,
-        "/api/pr/draft",
-        &json!({
-            "draftId": draft["draftId"], "revision": draft["revision"],
-            "action": "requestChanges", "summary": "Edited summary", "items": updates
-        })
-        .to_string(),
-    )
-    .await;
-    assert!(updated.starts_with("HTTP/1.1 200"), "{updated}");
-    let updated = response_json(&updated);
-    let confirmed = post_json_path(
-        addr,
-        "/api/pr/confirm",
-        &json!({"draftId": updated["draftId"], "revision": updated["revision"]}).to_string(),
-    )
-    .await;
-    assert!(confirmed.starts_with("HTTP/1.1 200"), "{confirmed}");
-    let confirmed = response_json(&confirmed);
-    assert!(
-        confirmed["previewGfm"]
-            .as_str()
-            .unwrap()
-            .contains("Edited summary")
-    );
-    assert!(
-        confirmed["previewHtml"]
-            .as_str()
-            .unwrap()
-            .contains("Edited summary")
-    );
-    assert_eq!(
-        stdout_string(&stdout)
-            .lines()
-            .filter(|line| line.contains("pr.publish.requested"))
-            .count(),
-        0
-    );
-
-    let publish_body = json!({
-        "draftId": confirmed["draftId"], "revision": confirmed["revision"],
-        "digest": confirmed["digest"]
-    })
-    .to_string();
-    let publish = post_json_path(addr, "/api/pr/publish", &publish_body).await;
-    assert!(publish.starts_with("HTTP/1.1 200"), "{publish}");
-    let first_publish_id = response_json(&publish)["requestId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let repeated_publish = post_json_path(addr, "/api/pr/publish", &publish_body).await;
-    assert_eq!(
-        response_json(&repeated_publish)["requestId"],
-        first_publish_id
-    );
-    let locked_thread = post_json_path(
-        addr,
-        "/api/threads",
-        &json!({
-            "fileId": diff_file_id, "anchorStart": 3, "anchorEnd": 3,
-            "lineRange": {"start": 3, "end": 3}, "snippet": "new", "text": "too late"
-        })
-        .to_string(),
-    )
-    .await;
-    assert!(locked_thread.starts_with("HTTP/1.1 409"), "{locked_thread}");
-    assert_eq!(
-        response_json(&locked_thread)["error"]["code"],
-        "pr_publication_locked"
-    );
-    let publish_events = stdout_string(&stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event["kind"] == "pr.publish.requested")
-        .collect::<Vec<_>>();
-    assert_eq!(publish_events.len(), 1);
-    assert_eq!(
-        publish_events[0]["payload"]["review"]["githubRequest"]["event"],
-        "REQUEST_CHANGES"
-    );
-    assert_eq!(
-        publish_events[0]["payload"]["review"]["githubRequest"]["body"],
-        "Edited summary"
-    );
-    assert!(
-        publish_events[0]["payload"]["review"]["githubRequest"]["comments"][0]
-            .get("operationId")
-            .is_none()
-    );
-    assert!(
-        publish_events[0]["payload"]["replies"][0]["githubRequest"]
-            .get("operationId")
-            .is_none()
-    );
-    assert_eq!(
-        publish_events[0]["payload"]["replies"][0]["rootCommentId"],
-        456
-    );
-    let reply_operation = publish_events[0]["payload"]["replies"][0]["operationId"]
-        .as_str()
-        .unwrap();
-
-    let failure = post_json_with_bearer(
-        addr,
-        "/api/pr/publication-result",
-        &json!({
-            "requestId": first_publish_id, "status": "failed",
-            "replies": [{
-                "operationId": reply_operation, "rootCommentId": 456, "id": 888,
-                "url": "https://github.com/acme/project/pull/51#discussion_r888"
-            }],
-            "completedOperations": [reply_operation], "unknownOperations": [],
-            "error": {"code": "github_error", "message": "safe failure"}
-        })
-        .to_string(),
-        Some(&secret),
-    )
-    .await;
-    assert!(failure.starts_with("HTTP/1.1 200"), "{failure}");
-    let failed_snapshot = response_json(&get_path(addr, "/api/state").await);
-    assert_eq!(failed_snapshot["prSession"]["phase"], "failed");
-    assert_eq!(
-        failed_snapshot["prSession"]["draft"]["summary"],
-        "Edited summary"
-    );
-    let completed_reply_item = failed_snapshot["prSession"]["draft"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["destination"]["kind"] == "existingReviewThread")
-        .expect("reply draft item");
-    assert_eq!(completed_reply_item["completed"], true);
-
-    let retry = post_json_path(addr, "/api/pr/publish", &publish_body).await;
-    assert!(retry.starts_with("HTTP/1.1 200"), "{retry}");
-    let retry_id = response_json(&retry)["requestId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert_ne!(retry_id, first_publish_id);
-    let latest_publish = stdout_string(&stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .rfind(|event| event["kind"] == "pr.publish.requested")
-        .unwrap();
-    assert!(
-        latest_publish["payload"]["replies"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-
-    let incomplete_success = post_json_with_bearer(
-        addr,
-        "/api/pr/publication-result",
-        &json!({
-            "requestId": retry_id, "status": "succeeded",
-            "replies": [], "completedOperations": [], "unknownOperations": []
-        })
-        .to_string(),
-        Some(&secret),
-    )
-    .await;
-    assert!(
-        incomplete_success.starts_with("HTTP/1.1 400"),
-        "{incomplete_success}"
-    );
-
-    let success = post_json_with_bearer(
-        addr,
-        "/api/pr/publication-result",
-        &json!({
-            "requestId": retry_id, "status": "succeeded",
-            "review": {"id": 999, "url": "https://github.com/acme/project/pull/51#pullrequestreview-999"},
-            "replies": [], "completedOperations": ["review"], "unknownOperations": []
-        })
-        .to_string(),
-        Some(&secret),
-    )
-    .await;
-    assert!(success.starts_with("HTTP/1.1 200"), "{success}");
-    let events = stdout_string(&stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect::<Vec<_>>();
-    assert_eq!(events.last().unwrap()["kind"], "session.done");
-    assert_eq!(
-        events.last().unwrap()["payload"]["prSession"]["phase"],
-        "published"
-    );
+    let done = post_path_no_body(addr, "/api/done").await;
+    assert!(done.starts_with("HTTP/1.1 200"), "{done}");
+    assert_eq!(response_json(&done)["ok"], true);
     timeout(Duration::from_secs(3), server)
         .await
-        .expect("PR success should trigger delayed shutdown")
-        .expect("server task should not panic")
-        .expect("server shutdown should succeed");
+        .expect("Done should shut down the PR server")
+        .unwrap()
+        .unwrap();
+    let events = stdout_events(&stdout);
+    for kind in ["pr.imported", "session.done"] {
+        assert_eq!(
+            events.iter().filter(|event| event["kind"] == kind).count(),
+            1,
+            "{kind}"
+        );
+    }
+    let done = events.last().unwrap();
+    assert_eq!(done["kind"], "session.done");
+    let transcript = &done["payload"];
+    assert_eq!(transcript["prSession"], snapshot["prSession"]);
+    assert_eq!(
+        transcript["prSession"]["url"],
+        "https://github.com/acme/project/pull/51"
+    );
+    assert_eq!(transcript["prSession"]["pr"]["headSha"], "b".repeat(40));
+    let threads = transcript["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 2);
+    let imported = threads
+        .iter()
+        .find(|thread| thread["id"] == "gh-review-thread-456")
+        .unwrap();
+    assert_eq!(imported["replies"][0]["text"], "Local reply");
+    assert!(
+        threads
+            .iter()
+            .any(|thread| thread["text"] == "Local comment" && thread["resolution"].is_null())
+    );
+    let archive = single_json_file(&history.path().join("multi-2-files"));
+    assert_eq!(
+        &serde_json::from_slice::<Value>(&fs::read(archive).unwrap()).unwrap(),
+        transcript
+    );
 }
 
 #[tokio::test]
@@ -6261,7 +6086,7 @@ async fn pr_routes_are_unavailable_outside_pr_sessions() {
         let _ = shutdown_rx.await;
     }));
     wait_for_server(addr).await;
-    let response = post_json_path(addr, "/api/pr/prepare", "{}").await;
+    let response = post_json_path(addr, "/api/pr/import", "{}").await;
     assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     assert_eq!(response_json(&response)["error"]["code"], "not_pr_session");
     shutdown_tx.send(()).unwrap();

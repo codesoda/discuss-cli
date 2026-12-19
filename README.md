@@ -2,11 +2,11 @@
 
 **Stop reviewing agent plans in the terminal.**
 
-<img src="docs/demo.gif" alt="Discuss CLI demo showing the feature tour, a private-first PR review, and a running local-app review" width="100%">
+<img src="docs/demo.gif" alt="Discuss CLI demo showing the feature tour, a PR discussion, and a running local-app review" width="100%">
 
 <sub>Higher-quality video: [docs/demo.mp4](docs/demo.mp4) · recording pipeline: [docs/demo-script.md](docs/demo-script.md)</sub>
 
-`discuss` opens Markdown, diffs, images, private-first GitHub PRs, local HTML prototypes, and running HTTP/S websites in your browser. It adds anchored, PR-style threads to each one. Your Codex or Claude Code session reads your comments and replies in the margins. Same terminal session, no copy-paste.
+`discuss` opens Markdown, diffs, images, GitHub PRs, local HTML prototypes, and running HTTP/S websites in your browser. It adds anchored, PR-style threads to each one. Your Codex or Claude Code session reads your comments and replies in the margins. Same terminal session, no copy-paste.
 
 Anchored. Threaded. Bidirectional. No cloud.
 
@@ -84,9 +84,9 @@ discuss ./plan.md
 
 The browser opens at the address printed on stderr as `review UI/API: http://127.0.0.1:<port>`. You get the full review UI — inline threads, replies, resolution — without any agent participation. Useful for solo review.
 
-First time here? `discuss demo` starts three self-contained scenarios from one command. Use the dropdown in the separate Demo mode bar above the header to move between **Feature tour** (the existing six-file gallery), **Example PR** (a realistic synthetic private-first review with nested diffs, imported discussion, Viewed progression, editable Finish Review, and exact GFM confirmation), and **Local app** (a bundled running SPA inspected through the production live proxy). The Demo agent replies with deterministic canned takes.
+First time here? `discuss demo` starts three self-contained scenarios from one command. Use the dropdown in the separate Demo mode bar above the header to move between **Feature tour** (the existing six-file gallery), **Example PR** (a synthetic review with nested diffs, imported discussion, Viewed progression, and Done), and **Local app** (a bundled running SPA inspected through the production live proxy). The Demo agent replies with deterministic canned takes.
 
-Everything runs in-process on distinct loopback origins. Demo mode never invokes `gh`, a publisher, or an LLM; it never writes history; and it needs no GitHub login, app process, JavaScript runtime, or public network. Synthetic identities, links, destinations, and the local publication simulation are labelled as demo data. With `--port N`, the launcher reserves `N` through `N + 4`; without it, the OS assigns all five listeners.
+Everything runs in-process on distinct loopback origins. Demo mode never invokes `gh` or an LLM; it never writes history; and it needs no GitHub login, app process, JavaScript runtime, or public network. The Example PR is for discussion only, just like a real PR review. With `--port N`, the launcher reserves `N` through `N + 4`; without it, the OS assigns all five listeners.
 
 ### Review controls
 
@@ -179,7 +179,7 @@ Anyone who has the link can read the review, comment, reply, resolve, and finish
 
 A remote browser cannot change the machine that shares the session. Block editing, **Request rewrite…**, voice notes, and **Review changes before applying** are off in a shared session, so agent edits apply at once. Theme and layout changes last until the session ends and are not saved.
 
-Sharing works for Markdown, diff, and image reviews. `--share` with an HTML prototype, a live website, `discuss pr`, or `discuss demo` exits 2.
+Sharing works for Markdown, diff, image, and GitHub PR reviews. `--share` with an HTML prototype, a live website, or `discuss demo` exits 2.
 
 To share every review from one machine, run `discuss config set share true` on that machine. Check the effective setting with `discuss config`. Session kinds that cannot be shared then run locally with a warning. `--no-share` keeps one run local. If the relay cannot be reached, a shared run exits 1 before it starts.
 
@@ -199,10 +199,12 @@ Each changed file gets its own entry in the expandable folder tree. Each hunk re
 
 Diff output is capped at 5 MB to keep the browser responsive. Override with `--max-diff-bytes <N>` (0 disables), `max_diff_bytes` in `discuss.config.toml`, or `DISCUSS_MAX_DIFF_BYTES`.
 
-### Reviewing a GitHub pull request privately
+### Discussing a GitHub pull request
 
 ```sh
 discuss pr https://github.com/acme/project/pull/123
+discuss pr https://github.com/acme/project/pull/123 --share
+discuss --no-share pr https://github.com/acme/project/pull/123
 # Optional: reduce or expand unchanged hunk context
 # discuss pr https://github.com/acme/project/pull/123 --unified 4
 ```
@@ -211,11 +213,15 @@ PR mode accepts a full `https://github.com/OWNER/REPO/pull/NUMBER` URL only. It 
 
 The overview distinguishes issue comments, review summaries, and review threads while preserving authors, timestamps, IDs, and GitHub links. Resolvable inline review discussion is also anchored on its diff. Every textual hunk uses the configured unchanged context; binary and mode-only files remain visible but unanchorable.
 
-Everything created during review stays local by default. Diff file headers include the file's green addition and red deletion totals, are not generic thread click targets, and use a dedicated speech-bubble control for explicit whole-file local comments. Each changed-file header also includes a **Viewed** checkbox; marking it records the server timestamp and current immutable PR head SHA, shows an eye-style viewed indicator in the file tree (not an approval checkmark), and advances to the next unviewed changed file. Viewed progress survives reloads and is included in the final local transcript.
+**Discuss reads GitHub but never posts to it.** The review stays on the imported revision. It does not refresh or sync with GitHub. Use the GitHub links if you want to post there yourself.
 
-**Finish review** opens a PR-specific editor with Approve, Request changes, and Comment only actions; an editable agent-generated summary; and explicit include controls (off by default) for local responses. A second, text-first GFM screen shows the exact selected destinations and text. Only **OK** authorizes Discuss to recheck the PR head and publish through the authenticated `gh` CLI. New inline comments are grouped into one GitHub review wherever possible, while replies target only confidently resolved existing review threads. Unanchorable, binary, outdated, or ambiguous items remain unpublished with a reason. Failures preserve the draft for retry; success makes the session read-only. Standalone PR comments are intentionally out of scope.
+**Check your sharing defaults before opening a private PR.** `share = true` or `DISCUSS_SHARE=true` shares PRs automatically. Use `--no-share` to keep a review local. Anyone with the link, even without repository access, can read and download the overview and diffs, see imported discussion, drafts and agent takes, comment, reply, resolve threads, mark files viewed, and finish the review. The relay uses HTTPS, not end-to-end encryption. Only the host needs GitHub credentials.
 
-`--verdict-options`, extra file arguments, shortened PR references, GitHub Enterprise URLs, and separate OAuth/token configuration are not supported in PR mode. To try this workflow without `gh`, authentication, or a real repository, run `discuss demo` and choose **Example PR**; its OK action is a local simulation that cannot call the real publisher.
+You can start inline or whole-file threads, save drafts, and discuss them with your agent. Diff file headers include the file's green addition and red deletion totals, are not generic thread click targets, and use a dedicated speech-bubble control for whole-file comments. Each changed-file header also includes a **Viewed** checkbox; marking it records the server timestamp and current immutable PR head SHA, shows an eye-style viewed indicator in the file tree (not an approval checkmark), and advances to the next unviewed changed file. Viewed progress survives reloads and is included in the final local transcript.
+
+After import, **Done** ends the session even if nobody commented or threads remain open. It emits `session.done` once with the PR URL, revision, and discussion, saves the transcript on the host unless saving is disabled (`--no-save`), and closes any shared link.
+
+`--verdict-options`, extra file arguments, shortened PR references, GitHub Enterprise URLs, and separate OAuth/token configuration are not supported in PR mode. To try this workflow without `gh`, authentication, or a real repository, run `discuss demo` and choose **Example PR**.
 
 ## CLI
 
@@ -227,7 +233,7 @@ Everything created during review stays local by default. Diff file headers inclu
 | `<cmd> \| discuss` | Auto-detected stdin (non-TTY) — same as `discuss -` |
 | `discuss diff [args]` | Review a git diff (staged by default; `--unstaged` or range/commit args) |
 | `discuss <file>... diff [args]` | Review files and a git diff together in one session |
-| `discuss pr <full-github-pr-url>` | Load a private-first GitHub PR review automatically through authenticated `gh`; publication remains confirmation-gated |
+| `discuss pr <full-github-pr-url>` | Import a GitHub PR through authenticated `gh` for discussion without posting to GitHub |
 | `discuss demo` | One self-contained launch with Feature tour, synthetic Example PR, and bundled Local app scenarios plus a canned Demo agent (top-level flags go first: `discuss --no-open demo`) |
 | `discuss update` | Check for a newer release and confirm interactively before installing |
 | `discuss update --check` | Check GitHub for a newer release (check only) |
@@ -241,7 +247,7 @@ Everything created during review stays local by default. Diff file headers inclu
 | `--no-open` | off | Don't auto-launch the browser |
 | `--history-dir <path>` | `~/.discuss/history` | Where transcripts get written |
 | `--no-save` | off | Don't persist transcripts |
-| `--share` | off | Give the session a public link through the relay, for review from another device. Markdown, diff, and image reviews only |
+| `--share` | off | Give the session a public link through the relay, for review from another device. Markdown, diff, image, and GitHub PR reviews only |
 | `--no-share` | off | Keep this run local, even when the config turns sharing on |
 | `--max-diff-bytes <N>` | `5242880` | (diff mode) Diff size cap; `0` disables |
 | `--unified <N>` | `10` | (`pr` subcommand) Unchanged context lines around each diff hunk |
@@ -289,7 +295,7 @@ discuss config set transcription_command '["whisper", "{filepath}"]'
 | `DISCUSS_NO_SAVE` | `no_save` | Skip transcript persistence |
 | `DISCUSS_LOG` | `log_level` | Log level |
 | `DISCUSS_MAX_DIFF_BYTES` | `max_diff_bytes` | Diff size cap |
-| `DISCUSS_SHARE` | `share` | Share every review through the relay (`true` or `false`, default `false`) |
+| `DISCUSS_SHARE` | `share` | Share every supported review, including PRs, through the relay (`true` or `false`, default `false`) |
 | `DISCUSS_RELAY_URL` | `relay_url` | Relay base URL (default `https://dis.run`). Must be `https`, except for a relay on this machine |
 | — | `transcription_command` | Voice-note command as a TOML array of strings; shown as `<redacted>` in config output |
 
@@ -327,9 +333,7 @@ Agents should use the exact URLs in `session.started.payload.endpoints` rather t
 | `POST` | `/api/source` | Push Markdown `{markdown, fileId?, threadAnchors}` with strict active-thread coverage, or static HTML `{html, fileId?, threadAnchors?}` with anchors omitted or `[]`. HTML updates stay in memory, ignore Hold edits, and emit `source.updated` with `kind: "html"` and no `markdown`. 16 MiB body limit. Images and live sessions are rejected. |
 | `POST` | `/api/files` | Add a contained HTML file from disk with `{path}`; returns `201 {file: {id, path, kind}}`. Duplicate paths return `409 duplicate_file`; missing paths return 404. |
 | `POST` | `/api/pr/import` | PR mode only: internal/compatibility bearer-protected schema-v1 import endpoint; normal imports are automatic |
-| `POST` | `/api/pr/summary` | PR mode only: bearer-protected callback for the requested AI review summary |
-| `POST` | `/api/pr/publication-result` | PR mode only: internal/compatibility callback for applying a GitHub publication result |
-| `POST` | `/api/done` | Finish a non-PR review; requires a verdict body when verdict options are configured |
+| `POST` | `/api/done` | Finish a review (PR import must be complete); requires a verdict body when verdict options are configured |
 | `DELETE` | `/api/threads/{id}` | Soft-delete (`kind = "user"` or `"agent"`; `"prepopulated"` is 403) |
 
 ## Stdout events
@@ -338,7 +342,7 @@ One newline-delimited JSON object per line. The `/discuss` skill consumes them v
 
 | Kind | When | Payload notes |
 |------|------|---------------|
-| `session.started` | Server bound and listening | `{url, apiBaseUrl, publicUrl?, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?, unified?}`. `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` (literal `{fileId}`), and `done`. Live sessions include `proxyUrl`/`upstreamUrl`. Shared sessions include `publicUrl`, the link for the human; every other URL stays on loopback. PR sessions include `prUrl`, `prImportMode: "automatic"`, a one-session bearer secret for summary callbacks, and compatibility import/publication-result endpoints. |
+| `session.started` | Server bound and listening | `{url, apiBaseUrl, publicUrl?, proxyUrl?, upstreamUrl?, endpoints, agentInstructions, mode, source_file, files_count, started_at, git_args?, unified?}`. `endpoints` contains `state`, `events`, `createThread`, `addTakeTemplate`, `threadActivityTemplate`, `resolveTemplate`, `unresolveTemplate` (each with literal `{threadId}`), `blocksTemplate` (literal `{fileId}`), and `done`. Live sessions include `proxyUrl`/`upstreamUrl`. Shared sessions include `publicUrl`, the link for the human; every other URL stays on loopback. PR sessions include `prUrl`, `prImportMode: "automatic"`, `endpoints.prImport`, and `prSessionSecret` for the loopback-only import endpoint. Keep the secret on the host. |
 | `thread.created` | A thread was created | `{id, fileId, kind, anchorStart, anchorEnd, imageAnchor?, elementAnchor?, snippet, text, breadcrumb, createdAt}`. Live `elementAnchor` values include `route` and `accessibleName`. User threads have `u-N` ids. Agent pre-annotations echo here too, with `kind: "agent"` and `a-N` ids; agents should ignore their own echoes. |
 | `reply.added` | Human posted a reply | `{id, threadId, text, createdAt}` |
 | `thread.resolved` / `thread.unresolved` | Resolution toggled | Resolve includes `resolution: {decision, resolvedAt, resolvedBy?}`. Attribution is caller-declared, not authenticated; omitted `resolvedBy` means unspecified (including legacy callers), not user-resolved. |
@@ -346,10 +350,8 @@ One newline-delimited JSON object per line. The `/discuss` skill consumes them v
 | `source.updated` | A source update was applied | `{fileId, kind?, renderedHtml, threadAnchors, orphanedThreadIds, sourceVersion, markdown?}`; HTML has `kind: "html"` and omits `markdown` |
 | `file.added` | An HTML file was added | `{file: {id, path, kind}}` on stdout and SSE |
 | `prompt.suggest_done` | Idle timeout elapsed (`idle_timeout_secs`, default 600) with no review page event stream open; suppressed while one is open and emitted once per quiet stretch | Includes `idle_for_secs` |
-| `pr.imported` | Discuss's automatic `gh` import is installed | Concrete overview/changed-file IDs, seeded imported-thread IDs, warnings, and anchoring/publication reminders |
-| `pr.summary.requested` | PR reviewer opens Finish review | Agent generates the editable summary and calls the supplied protected callback |
-| `pr.publish.requested` | Compatibility/test publication mode only | Exact grouped-review and existing-thread reply operations; normal CLI PR sessions publish directly through `gh` after OK |
-| `session.done` | Final transcript payload | Includes optional `verdict` for generic sessions or PR draft/publication metadata for a successfully published PR review |
+| `pr.imported` | Discuss's automatic `gh` import is installed | Concrete overview/changed-file IDs, seeded imported-thread IDs, warnings, and anchoring guidance |
+| `session.done` | Final transcript payload | Includes optional `verdict` for generic sessions or the PR URL, pinned revision, viewed progress, and discussion for PR sessions |
 
 Draft keystrokes and agent takes broadcast via SSE only — they never surface on stdout.
 

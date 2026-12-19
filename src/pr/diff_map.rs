@@ -61,7 +61,7 @@ pub struct DiffHunk {
     pub rows: Vec<DiffRow>,
 }
 
-/// A resolved row suitable for a GitHub inline review comment.
+/// An exact mapping between a rendered row and a GitHub source line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappedDiffRow {
     /// The old or new side of the diff.
@@ -72,8 +72,6 @@ pub struct MappedDiffRow {
     pub hunk_index: usize,
     /// The one-based resolved rendered row.
     pub row: usize,
-    /// Whether the requested row had to move within its hunk.
-    pub approximate: bool,
 }
 
 /// Parsed paths, status, binary metadata, and hunk row mappings for one file.
@@ -238,27 +236,6 @@ impl DiffMap {
             line: target.line,
             hunk_index,
             row,
-            approximate: false,
-        })
-    }
-
-    /// Resolves a row or the nearest valid row within the same hunk.
-    pub fn nearest_valid_row(&self, hunk_index: usize, row: usize) -> Option<MappedDiffRow> {
-        if let Some(exact) = self.map_row(hunk_index, row) {
-            return Some(exact);
-        }
-        let hunk = self.hunks.get(hunk_index)?;
-        let nearest = hunk
-            .rows
-            .iter()
-            .filter_map(|candidate| candidate.target.map(|target| (candidate.row, target)))
-            .min_by_key(|(candidate_row, _)| (candidate_row.abs_diff(row), *candidate_row))?;
-        Some(MappedDiffRow {
-            side: nearest.1.side,
-            line: nearest.1.line,
-            hunk_index,
-            row: nearest.0,
-            approximate: true,
         })
     }
 }
@@ -524,17 +501,14 @@ mod tests {
     }
 
     #[test]
-    fn approximation_stays_within_the_requested_hunk() {
+    fn exact_rows_stay_within_the_requested_hunk() {
         let map = DiffMap::parse(
             "diff --git a/a b/a\n@@ -1 +1 @@\n-one\n+one changed\n@@ -20 +20 @@\n-twenty\n+twenty changed\n",
         )
         .unwrap();
-        let first = map.nearest_valid_row(0, 1).unwrap();
-        assert_eq!((first.hunk_index, first.row, first.line), (0, 2, 1));
-        assert!(first.approximate);
-        let second = map.nearest_valid_row(1, 1).unwrap();
-        assert_eq!((second.hunk_index, second.row, second.line), (1, 2, 20));
-        assert!(map.nearest_valid_row(2, 1).is_none());
-        assert!(!map.nearest_valid_row(0, 2).unwrap().approximate);
+        assert_eq!(map.map_row(0, 2).unwrap().line, 1);
+        assert_eq!(map.map_row(1, 2).unwrap().line, 20);
+        assert!(map.map_row(1, 1).is_none());
+        assert!(map.map_row(2, 2).is_none());
     }
 }

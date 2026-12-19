@@ -62,8 +62,7 @@ const DEMO_LOCAL_APP_JS: &str = include_str!("../../assets/demo/local-app.js");
 
 pub const DEMO_PR_URL: &str = "https://github.com/demo-only/ledgerly/pull/56";
 pub const DEMO_PR_IMPORTED_THREAD_ID: &str = "gh-review-thread-900003";
-pub const DEMO_PR_LOCAL_TAKE: &str = "Demo agent — I tied this sleep to the shared 30-second deadline and added a test for the complete retry window. This local take is excluded from the simulated GitHub reply until you choose Include in Finish Review.";
-pub(super) const DEMO_PR_SUMMARY: &str = "Demo review: the bounded retry window and coverage look ready for a staged rollout. Confirm the 20% provider-capacity reserve during Stage 2 monitoring.";
+pub const DEMO_PR_LOCAL_TAKE: &str = "Demo agent — I tied this sleep to the shared 30-second deadline and added a test for the complete retry window. This discussion stays in Discuss. Done saves the conversation in the transcript without posting to GitHub.";
 
 /// One pre-seeded agent thread anchored to a deliberately revised passage.
 /// Anchors are 1-based block indices into `markdown_blocks(content)`; the

@@ -2,7 +2,7 @@ import { reviewJson, threadApiPath } from './review-api.ts';
 import { imageBreadcrumb, sameImageAnchor, type ElementAnchor, type ImageAnchor } from './review-anchors.ts';
 import { createDraftQueue, draftKey, type DraftTarget } from './review-drafts.ts';
 import { createSessionSync } from './session-sync.ts';
-import type { PrPublicationResult, PrSession } from './review-pr-state.ts';
+import type { PrSession } from './review-pr-state.ts';
 import type { DemoScenarioLink } from './review-demo';
 import type { AgentStatus } from './review-activity';
 
@@ -76,14 +76,6 @@ function isSourceUpdate(value: EventPayload): value is EventPayload & SourceUpda
   return typeof value.fileId === 'string' && (value.kind === 'html' || typeof value.markdown === 'string')
     && typeof value.renderedHtml === 'string' && typeof value.sourceVersion === 'number'
     && Array.isArray(value.threadAnchors) && Array.isArray(value.orphanedThreadIds);
-}
-
-function isSuccessfulPublication(value: unknown): value is PrPublicationResult {
-  if (!value || typeof value !== 'object') return false;
-  return 'status' in value && value.status === 'succeeded' && 'requestId' in value && typeof value.requestId === 'string'
-    && 'replies' in value && Array.isArray(value.replies)
-    && 'completedOperations' in value && Array.isArray(value.completedOperations)
-    && 'unknownOperations' in value && Array.isArray(value.unknownOperations);
 }
 
 function isActivity(value: EventPayload): value is EventPayload & ReviewActivity {
@@ -246,12 +238,9 @@ export function createReviewModel(initial: ReviewSnapshot, hooks: ReviewModelHoo
       if (typeof payload.reason === 'string' && typeof payload.message === 'string') hooks.onSourceSaveFailed?.(payload.reason, payload.message);
       return;
     }
-    if (kind.startsWith('pr.') && server.prSession) {
-      if (kind === 'pr.publication.succeeded' && isSuccessfulPublication(payload.result)) {
-        // The listener shuts down after publication. Don't depend on one last HTTP read.
-        server = { ...server, prSession: { ...server.prSession, phase: 'published', publicationResult: payload.result } };
-        end();
-      } else sync.requestReconcile();
+    if (kind === 'pr.imported' || kind === 'pr.file.viewed' || kind === 'pr.file.unviewed') {
+      // PR changes do not bump reviewRevision. Invalidate even an in-flight read.
+      sync.requestReconcile();
       return;
     }
     if (kind.startsWith('proposal.')) {

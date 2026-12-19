@@ -12,7 +12,6 @@ import { ReviewDemo } from './review-demo';
 import { ReviewFollowup } from './review-followup';
 import { appendThreadQuote, ReviewThreadSelection } from './review-thread-selection';
 import { useReviewPrControls } from './review-pr-controls';
-import { useReviewPrPublication } from './review-pr-publication';
 import { viewedForHead } from './review-pr-state';
 import { ReviewPrototype, type PrototypeSelection, type PrototypeSelectionState, type ReviewPrototypeHandle } from './review-prototype';
 import { useReviewVoice } from './review-voice';
@@ -106,8 +105,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   }));
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const prSession = snapshot.prSession;
-  const prPublished = prSession?.phase === 'published';
-  const complete = snapshot.reviewComplete === true || prPublished;
+  const complete = snapshot.reviewComplete === true;
   const prLoading = prSession?.phase === 'loading';
   const isDemo = !!snapshot.demoScenarios?.length;
   const takeNotice = !complete ? takeNotices[0] : undefined;
@@ -133,7 +131,6 @@ export function ReviewApp({ seed, files, initialPrefs }: {
   const order = useMemo(() => prSession ? reviewFileOrder(snapshot.files) : [], [prSession, snapshot.files]);
   const prControls = useReviewPrControls({ session: prSession, activeFileId: fileId, treeOrder: order, complete,
     onSelectFile: selectFile, onRefresh: model.requestReconcile });
-  const prPublication = useReviewPrPublication({ session: prSession, complete, onRefresh: model.requestReconcile });
   const voice = useReviewVoice({ voiceNotesEnabled: snapshot.voiceNotesEnabled && !editing && !prLoading,
     sharedSession: snapshot.sharedSession, complete, fileId, fileKind: activeFile?.kind ?? 'markdown',
     sourceVersion: snapshot.sourceVersion, getHoveredAnchor: target => doc.current?.anchorAt(target) ?? null,
@@ -440,15 +437,8 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     <ReviewLayout ref={layout} files={fileRows} activeFileId={fileId} onSelectFile={selectFile}
       panel={panel} onPanelChange={setPanel} complete={complete}
       finishing={finishing} verdictRequired={!!snapshot.verdictConfig}
-      finishText={prSession ? prLoading ? 'Importing PR…' : 'Finish review…' : undefined}
+      finishText={prLoading ? 'Importing PR…' : undefined}
       finishDisabled={prLoading} showVersion={local}
-      completionNotice={prPublished ? prSession.demo ? <><strong>Demo publication simulated locally.</strong> Nothing was sent to GitHub.</> : <>
-        <strong>GitHub review published.</strong>
-        {prSession.publicationResult?.review && <> <a href={prSession.publicationResult.review.url} target="_blank" rel="noopener noreferrer">View published review</a>.</>}
-        {prSession.publicationResult?.replies?.map((reply, index) => <span key={reply.operationId}>
-          {' '}<a href={reply.url} target="_blank" rel="noopener noreferrer">View published reply {index + 1}</a>.
-        </span>)}
-      </> : undefined}
       headerExtra={prControls.toolbar}
       demoStrip={isDemo ? <ReviewDemo scenarios={snapshot.demoScenarios} demoPr={prSession?.demo} /> : undefined}
       filesCollapsed={prefs.filesCollapsed === true} onFilesCollapsedChange={filesCollapsed => changePrefs({ filesCollapsed })}
@@ -472,8 +462,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
       </Menu>}
       onFinish={() => {
         rememberFocus();
-        if (prSession) prPublication.open();
-        else if (snapshot.verdictConfig) setVerdict(true);
+        if (snapshot.verdictConfig) setVerdict(true);
         else void finishPlain();
       }}
       documentTools={downloadHref || canEdit || voice.control ? <>
@@ -639,8 +628,7 @@ export function ReviewApp({ seed, files, initialPrefs }: {
     <SettingsDialog open={settings} onClose={() => setSettings(false)} returnFocus={() => focusReturn.current} prefs={prefs}
       onChange={changePrefs} extraControls={proposals.settingsControl} />
     {proposals.rewriteDialog}
-    {prPublication.dialog}
-    {!prSession && snapshot.verdictConfig && <VerdictDialog open={verdict && !complete} onClose={() => setVerdict(false)} returnFocus={() => focusReturn.current}
+    {snapshot.verdictConfig && <VerdictDialog open={verdict && !complete} onClose={() => setVerdict(false)} returnFocus={() => focusReturn.current}
       config={snapshot.verdictConfig} onSubmit={finish} />}
   </>;
 }
